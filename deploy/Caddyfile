@@ -1,0 +1,13 @@
+{
+    admin off
+}
+
+{$NAVIGATOR_HOST} {
+    header Strict-Transport-Security "max-age=31536000"
+    request_body {
+        max_size 32KB
+    }
+    reverse_proxy 127.0.0.1:8091 {
+        header_up X-Navigator-Client {remote_host}
+    }
+}

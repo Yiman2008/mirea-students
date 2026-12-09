@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!Dockerfile.portal
+!package.json
+!app.php
+!dashboard.php
+!refresh.php
+!import.mjs
+!config.example.json
+!public/
+!public/**
+!deploy/
+!deploy/*.sh
+!deploy/*.conf
+!deploy/*.mjs

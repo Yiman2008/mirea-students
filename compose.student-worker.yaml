@@ -1,0 +1,37 @@
+services:
+  navigator:
+    image: navigator-worker:local
+    build: .
+    restart: unless-stopped
+    init: true
+    shm_size: 256m
+    mem_limit: 768m
+    pids_limit: 220
+    networks: [student]
+    environment:
+      MIREA_STUDENT_INSTANCE: "1"
+      MIREA_INSTANCE_SECRET: "${MIREA_INSTANCE_SECRET:?Set the worker secret}"
+      MIREA_NODE: /usr/local/bin/node
+      MIREA_BROWSER_PROXY: http://egress:3128
+    volumes:
+      - navigator-data:/app/data
+      - ./.student-workers/sockets/${STUDENT_SLOT:?Set the worker slot}:/worker-socket
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:http').get({socketPath:'/worker-socket/navigator.sock',path:'/style.css',headers:{'X-Navigator-Key':process.env.MIREA_INSTANCE_SECRET}},r=>{r.resume();process.exitCode=r.statusCode===200?0:1}).on('error',()=>process.exitCode=1)"]
+      interval: 20s
+      retries: 5
+  egress:
+    image: navigator-portal:local
+    command: ["node", "deploy/student-egress.mjs"]
+    networks: [student, outside]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+networks:
+  student:
+    internal: true
+  outside:
+volumes:
+  navigator-data:

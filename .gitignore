@@ -1,0 +1,6 @@
+/config.json
+/.env
+/.student-workers/
+/node_modules/
+/data/*
+!/data/.keep

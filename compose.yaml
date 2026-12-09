@@ -1,0 +1,21 @@
+services:
+  navigator:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    shm_size: 512m
+    environment:
+      MIREA_PRIVATE_ACCESS: "1"
+      MIREA_TAILSCALE_OWNER: "${MIREA_TAILSCALE_OWNER:?Set the Tailscale account in .env}"
+      MIREA_NODE: /usr/local/bin/node
+    volumes:
+      - navigator-data:/app/data
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(is_string(@file_get_contents('http://127.0.0.1:8082/style.css')) ? 0 : 1);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  navigator-data:

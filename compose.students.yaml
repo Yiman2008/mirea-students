@@ -1,0 +1,33 @@
+services:
+  portal:
+    build:
+      context: .
+      dockerfile: Dockerfile.portal
+    image: navigator-portal:local
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      NAVIGATOR_HOST: "${NAVIGATOR_HOST:?Set the public hostname}"
+      NAVIGATOR_INGRESS: "${NAVIGATOR_INGRESS:-domain}"
+    volumes:
+      - portal-data:/portal-data
+      - ./.student-workers/sockets:/workers:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:http').get({hostname:'127.0.0.1',port:8091,path:'/login',headers:{Host:process.env.NAVIGATOR_HOST}},r=>{r.resume();process.exitCode=r.statusCode===200?0:1}).on('error',()=>process.exitCode=1)"]
+      interval: 10s
+      retries: 5
+  caddy:
+    image: caddy:2-alpine
+    profiles: [domain]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      NAVIGATOR_HOST: "${NAVIGATOR_HOST:?Set the public hostname}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls-data:/data
+      - tls-config:/config
+volumes:
+  portal-data:
+  tls-data:
+  tls-config:
