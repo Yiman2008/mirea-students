@@ -32,6 +32,10 @@ session_start(['cookie_httponly'=>true, 'cookie_secure'=>$private || $student, '
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 header('Cache-Control: no-store');
 header("Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+if (($_GET['rating'] ?? '') === '1') {
+    require dirname(__DIR__) . '/rating.php';
+    exit;
+}
 $demo = ($_GET['demo'] ?? '') === '1';
 $settings = config();
 $now = new DateTimeImmutable();
@@ -142,6 +146,7 @@ function tasksList(array $tasks, string $empty): void {
         </div>
         <div class="actions">
             <button class="ghost menu-toggle" type="button" aria-controls="subject-menu" aria-expanded="false">Предметы</button>
+            <a class="button ghost" href="/?rating=1">Калькулятор рейтинга</a>
             <a class="button ghost" href="<?= $demo ? '/' : '/?demo=1' ?>"><?= $demo ? 'Мои данные' : 'Пример' ?></a>
             <?php if ($student): ?><a class="button ghost" href="/connect">Подключить источники</a><?php endif; ?>
             <?php if (!$demo): ?>

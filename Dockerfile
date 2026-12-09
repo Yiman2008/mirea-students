@@ -18,7 +18,7 @@ RUN apt-get update \
     && npm install --no-audit --no-fund \
     && npx playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /root/.npm
-COPY app.php dashboard.php import.mjs refresh.php config.example.json ./
+COPY app.php dashboard.php import.mjs rating.php refresh.php config.example.json ./
 COPY public/ ./public/
 COPY deploy/connect-source.sh deploy/entrypoint.sh deploy/student-browser.mjs ./deploy/
 COPY deploy/navigator.conf /etc/apache2/sites-available/000-default.conf
