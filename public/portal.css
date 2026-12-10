@@ -5,9 +5,19 @@
 .portal-form { display: grid; gap: .8rem; margin-block: 1.35rem; }
 .portal-form label { display: grid; gap: .35rem; font-weight: 650; }
 .portal-form small { color: var(--muted); }
-.portal-form input { width: 100%; padding: .7rem .75rem; border: 1px solid var(--line); border-radius: .6rem; font: inherit; }
-.portal-form input:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.portal-form :is(input, select, textarea) { width: 100%; min-width: 0; padding: .7rem .75rem; border: 1px solid #87839f; border-radius: .6rem; font: inherit; color: var(--ink); background: var(--paper); }
+.portal-form :is(input, select, textarea):focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.portal-form textarea { resize: vertical; }
 .portal-actions, .portal-footer { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
 .portal-footer { margin-top: 1.25rem; justify-content: space-between; }
 .portal [hidden] { display: none; }
 .portal button:disabled { opacity: .6; cursor: default; }
+.board-page .portal-form > button { justify-self: start; }
+.board-section { margin-top: 15px; }
+.board-events nav { display: grid; gap: .55rem; margin-top: .75rem; }
+.board-events nav a { display: grid; gap: .15rem; padding: .65rem .75rem; border: 1px solid var(--line); border-radius: .6rem; text-decoration: none; }
+.board-events nav a:hover, .board-events nav a[aria-current] { border-color: var(--violet); background: var(--violet-wash); }
+.board-page :is(h2, h3, p, a) { overflow-wrap: anywhere; }
+.board-page section > p { margin-top: .5rem; }
+.board-post { padding-top: .9rem; margin-top: .9rem; border-top: 1px solid var(--line); }
+.board-post > p { margin-top: .45rem; }

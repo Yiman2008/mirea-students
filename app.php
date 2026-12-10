@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 date_default_timezone_set('Europe/Moscow');
 
+const DEMO_HACKATHON_POINTS = ['participant' => 2, 'prize' => 4, 'winner' => 6];
+
 function config(): array
 {
     $file = getenv('MIREA_CONFIG_PATH') ?: __DIR__ . '/config.json';
@@ -20,21 +22,27 @@ function config(): array
 
 function database(): PDO
 {
-    if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
-        throw new RuntimeException('В PHP нужно включить расширение pdo_sqlite.');
-    }
-
-    $db = new PDO('sqlite:' . __DIR__ . '/data/progress.sqlite', options: [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ]);
-    $db->exec('PRAGMA busy_timeout = 5000');
+    $db = sqliteDatabase(__DIR__ . '/data/progress.sqlite');
     $db->exec('CREATE TABLE IF NOT EXISTS snapshots (
         source TEXT PRIMARY KEY,
         subject TEXT NOT NULL,
         payload TEXT NOT NULL,
         updated TEXT NOT NULL
     )');
+    return $db;
+}
+
+function sqliteDatabase(string $path): PDO
+{
+    if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+        throw new RuntimeException('В PHP нужно включить расширение pdo_sqlite.');
+    }
+
+    $db = new PDO('sqlite:' . $path, options: [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $db->exec('PRAGMA busy_timeout = 5000');
     return $db;
 }
 

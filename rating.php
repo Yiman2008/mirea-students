@@ -8,9 +8,9 @@ $subjects = [
 ];
 $activities = [
     'none' => ['title' => 'Без активности', 'points' => 0],
-    'participant' => ['title' => 'Участие в хакатоне', 'points' => 2],
-    'prize' => ['title' => 'Призовое место', 'points' => 4],
-    'winner' => ['title' => 'Победа в хакатоне', 'points' => 6],
+    'participant' => ['title' => 'Участие в хакатоне', 'points' => DEMO_HACKATHON_POINTS['participant']],
+    'prize' => ['title' => 'Призовое место', 'points' => DEMO_HACKATHON_POINTS['prize']],
+    'winner' => ['title' => 'Победа в хакатоне', 'points' => DEMO_HACKATHON_POINTS['winner']],
 ];
 $levels = [
     90 => 'Повышенная стипендия',
@@ -18,11 +18,28 @@ $levels = [
     0 => 'Порог стипендии не достигнут',
 ];
 $allowedGrades = ['2', '3', '4', '5'];
-$grades = array_map(fn (array $subject) => $subject['example'], $subjects);
+$baselineGrades = array_map(fn (array $subject) => $subject['example'], $subjects);
+$baselineActivity = 'none';
+$grades = $baselineGrades;
 $activity = 'none';
 $error = '';
 $saved = false;
 $submitting = $_SERVER['REQUEST_METHOD'] === 'POST';
+$preview = $submitting && ($_POST['intent'] ?? '') === 'preview';
+
+function ratingContributions(array $subjects, array $grades): array
+{
+    $points = [];
+    foreach ($subjects as $id => $subject) {
+        $points[$id] = (int) $grades[$id] * $subject['weight'];
+    }
+    return $points;
+}
+
+function ratingTotal(array $contributions, int $activityPoints): int
+{
+    return min(100, array_sum($contributions) + $activityPoints);
+}
 
 if ($submitting) {
     $csrf = $_POST['csrf'] ?? null;
@@ -46,36 +63,45 @@ if ($submitting) {
 
 if ($error === '') {
     try {
-        $db = database();
-        $db->exec('CREATE TABLE IF NOT EXISTS demo_rating (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            grades TEXT NOT NULL,
-            activity TEXT NOT NULL
-        )');
-        if ($submitting) {
-            $write = $db->prepare('INSERT INTO demo_rating (id, grades, activity) VALUES (1, ?, ?)
+        $db = $competitionDb ?? database();
+        $ratingUser = $competitionUser['id'] ?? 1;
+        if ($competitionDb === null) {
+            $db->exec('CREATE TABLE IF NOT EXISTS demo_rating (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                grades TEXT NOT NULL,
+                activity TEXT NOT NULL
+            )');
+        }
+        if ($submitting && !$preview) {
+            $write = $db->prepare('INSERT INTO demo_rating (id, grades, activity) VALUES (?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET grades = excluded.grades, activity = excluded.activity');
-            $write->execute([json_encode($grades, JSON_THROW_ON_ERROR), $activity]);
+            $write->execute([$ratingUser, json_encode($grades, JSON_THROW_ON_ERROR), $activity]);
             $_SESSION['rating_saved'] = true;
             header('Location: /?rating=1', true, 303);
             exit;
         }
 
-        $previous = $db->query('SELECT grades, activity FROM demo_rating WHERE id = 1')->fetch();
+        $read = $db->prepare('SELECT grades, activity FROM demo_rating WHERE id = ?');
+        $read->execute([$ratingUser]);
+        $previous = $read->fetch();
         if ($previous) {
             $storedGrades = json_decode($previous['grades'], true, 512, JSON_THROW_ON_ERROR);
             foreach ($subjects as $id => $subject) {
                 $grade = $storedGrades[$id] ?? null;
                 if (in_array($grade, $allowedGrades, true)) {
-                    $grades[$id] = $grade;
+                    $baselineGrades[$id] = $grade;
                 }
             }
             if (isset($activities[$previous['activity']])) {
-                $activity = $previous['activity'];
+                $baselineActivity = $previous['activity'];
             }
         }
-        $saved = isset($_SESSION['rating_saved']);
-        unset($_SESSION['rating_saved']);
+        if (!$preview) {
+            $grades = $baselineGrades;
+            $activity = $baselineActivity;
+            $saved = isset($_SESSION['rating_saved']);
+            unset($_SESSION['rating_saved']);
+        }
     } catch (RuntimeException | JsonException $exception) {
         error_log($exception->getMessage());
         http_response_code(503);
@@ -85,11 +111,13 @@ if ($error === '') {
 
 $contributions = [];
 $rating = null;
+$previewFrom = null;
 if (!in_array('', $grades, true) && isset($activities[$activity])) {
-    foreach ($subjects as $id => $subject) {
-        $contributions[$id] = (int) $grades[$id] * $subject['weight'];
+    $contributions = ratingContributions($subjects, $grades);
+    $rating = ratingTotal($contributions, $activities[$activity]['points']);
+    if ($preview && $error === '') {
+        $previewFrom = ratingTotal(ratingContributions($subjects, $baselineGrades), $activities[$baselineActivity]['points']);
     }
-    $rating = min(100, array_sum($contributions) + $activities[$activity]['points']);
     foreach ($levels as $threshold => $label) {
         if ($rating >= $threshold) {
             $forecast = $label;
@@ -113,7 +141,12 @@ if (!in_array('', $grades, true) && isset($activities[$activity])) {
             <h1>Калькулятор рейтинга</h1>
             <p class="hero-description">Прогноз стипендии по демонстрационной модели на синтетических данных</p>
         </div>
-        <?php if ($student): ?>
+        <?php if ($competition): ?>
+            <div class="actions">
+                <a class="button ghost" href="/?hackathons=1">Хакатоны и команды</a>
+                <?php competitionLogoutForm(); ?>
+            </div>
+        <?php elseif ($student): ?>
             <form method="post" action="/logout"><button type="submit" class="ghost">Выйти</button></form>
         <?php endif; ?>
     </header>
@@ -140,7 +173,10 @@ if (!in_array('', $grades, true) && isset($activities[$activity])) {
                         <?php endforeach; ?>
                     </select>
                 </label>
-                <button type="submit">Рассчитать и сохранить</button>
+                <div class="actions">
+                    <button type="submit" name="intent" value="save">Рассчитать и сохранить</button>
+                    <button type="submit" name="intent" value="preview" class="rating-preview">Что, если</button>
+                </div>
             </form>
         </section>
         <section class="panel" aria-labelledby="rating-result-title">
@@ -150,6 +186,10 @@ if (!in_array('', $grades, true) && isset($activities[$activity])) {
             <?php else: ?>
                 <div class="progress-label"><strong><?= h($rating) ?> из 100</strong></div>
                 <progress aria-label="Рейтинг" max="100" value="<?= h($rating) ?>"></progress>
+                <?php if ($previewFrom !== null): ?>
+                    <p class="notice rating-preview-result" role="status">Было <?= h($previewFrom) ?>, станет <?= h($rating) ?>
+                        (<?= h(sprintf('%+d', $rating - $previewFrom)) ?>). Это предварительный расчёт.</p>
+                <?php endif; ?>
                 <p class="rating-forecast"><?= h($forecast) ?></p>
                 <dl class="rating-breakdown">
                     <?php foreach ($subjects as $id => $subject): ?>

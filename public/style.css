@@ -267,6 +267,9 @@ progress::-moz-progress-bar { background: #6753ce; }
 .rating-form { display: grid; gap: 12px; }
 .rating-form button { justify-self: start; color: #fff; background: var(--violet); }
 .rating-form button:hover { background: #3927ad; }
+.rating-form .rating-preview { color: var(--violet); background: var(--violet-wash); border-color: var(--line); }
+.rating-form .rating-preview:hover { border-color: var(--violet); }
+.rating-preview-result { margin: 12px 0 0; }
 .rating-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, auto); align-items: center; gap: 10px; }
 .rating-field :is(input, select) {
     max-width: 100%;

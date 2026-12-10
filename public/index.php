@@ -6,6 +6,9 @@ require dirname(__DIR__) . '/dashboard.php';
 
 $private = getenv('MIREA_PRIVATE_ACCESS') === '1';
 $student = getenv('MIREA_STUDENT_INSTANCE') === '1';
+$competition = !$private && !$student && getenv('MIREA_COMPETITION') === '1';
+$competitionDb = null;
+$competitionUser = null;
 if ($student) {
     $key = getenv('MIREA_INSTANCE_SECRET');
     if (!$key || !hash_equals($key, $_SERVER['HTTP_X_NAVIGATOR_KEY'] ?? '')) {
@@ -28,16 +31,58 @@ if ($student) {
     exit('Открой сайт через 127.0.0.1.');
 }
 if ($private) session_name('MIREAPRIVATE');
+if ($competition) {
+    if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
+        http_response_code(403);
+        exit('Открой конкурсную версию на этом компьютере через 127.0.0.1.');
+    }
+    session_name('MIREACOMPETITION');
+}
 session_start(['cookie_httponly'=>true, 'cookie_secure'=>$private || $student, 'cookie_samesite'=>'Strict', 'use_strict_mode'=>true]);
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 header('Cache-Control: no-store');
 header("Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+if ($competition) {
+    require dirname(__DIR__) . '/competition.php';
+    try {
+        $competitionDb = competitionDatabase();
+        $competitionUser = competitionUser($competitionDb);
+        if (!$competitionDb->query('SELECT 1 FROM demo_users LIMIT 1')->fetchColumn()) {
+            http_response_code(503);
+            exit('Сначала подготовь тестовые аккаунты через setup-competition.php.');
+        }
+    } catch (RuntimeException $exception) {
+        error_log($exception->getMessage());
+        http_response_code(503);
+        exit('Конкурсная база недоступна. Проверь запуск setup-competition.php и расширение pdo_sqlite.');
+    }
+    if (!$competitionUser) {
+        competitionLogin($competitionDb);
+    }
+    if (($_GET['logout'] ?? '') === '1' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        competitionCsrfCheck();
+        $_SESSION = [];
+        session_regenerate_id(true);
+        competitionRedirect('/');
+    }
+    if (($_GET['hackathons'] ?? '') === '1') {
+        require dirname(__DIR__) . '/hackathons.php';
+        exit;
+    }
+    if ($competitionUser['role'] === 'organizer') {
+        if (($_GET['rating'] ?? '') === '1') {
+            http_response_code(403);
+            exit('Калькулятор доступен студентам.');
+        }
+        competitionRedirect('/?hackathons=1');
+    }
+}
 if (($_GET['rating'] ?? '') === '1') {
     require dirname(__DIR__) . '/rating.php';
     exit;
 }
-$demo = ($_GET['demo'] ?? '') === '1';
-$settings = config();
+$demo = $competition || ($_GET['demo'] ?? '') === '1';
+$settings = $competition ? [] : config();
 $now = new DateTimeImmutable();
 $route = is_string($_GET['subject'] ?? null) ? $_GET['subject'] : '';
 $messages = $_SESSION['messages'] ?? [];
@@ -147,7 +192,12 @@ function tasksList(array $tasks, string $empty): void {
         <div class="actions">
             <button class="ghost menu-toggle" type="button" aria-controls="subject-menu" aria-expanded="false">Предметы</button>
             <a class="button ghost" href="/?rating=1">Калькулятор рейтинга</a>
-            <a class="button ghost" href="<?= $demo ? '/' : '/?demo=1' ?>"><?= $demo ? 'Мои данные' : 'Пример' ?></a>
+            <?php if ($competition): ?>
+                <a class="button ghost" href="/?hackathons=1">Хакатоны и команды</a>
+                <?php competitionLogoutForm(); ?>
+            <?php else: ?>
+                <a class="button ghost" href="<?= $demo ? '/' : '/?demo=1' ?>"><?= $demo ? 'Мои данные' : 'Пример' ?></a>
+            <?php endif; ?>
             <?php if ($student): ?><a class="button ghost" href="/connect">Подключить источники</a><?php endif; ?>
             <?php if (!$demo): ?>
                 <form method="post"><input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><button type="submit"><span class="button-icon" aria-hidden="true">↻</span>Обновить данные</button></form>
