@@ -7,6 +7,12 @@ require dirname(__DIR__) . '/dashboard.php';
 $private = getenv('MIREA_PRIVATE_ACCESS') === '1';
 $student = getenv('MIREA_STUDENT_INSTANCE') === '1';
 $competition = !$private && !$student && getenv('MIREA_COMPETITION') === '1';
+$host = $_SERVER['HTTP_HOST'] ?? '';
+$remoteAddress = $_SERVER['REMOTE_ADDR'] ?? '';
+$lanAddress = $competition ? (getenv('MIREA_COMPETITION_LAN') ?: '') : '';
+$lanRequest = privateLanIpv4($lanAddress)
+    && privateLanIpv4($remoteAddress)
+    && preg_match('/^' . preg_quote($lanAddress, '/') . '(?::[0-9]{1,5})?$/D', $host);
 $competitionDb = null;
 $competitionUser = null;
 if ($student) {
@@ -20,19 +26,19 @@ if ($student) {
 } elseif ($private) {
     $owner = getenv('MIREA_TAILSCALE_OWNER');
     $login = $_SERVER['HTTP_TAILSCALE_USER_LOGIN'] ?? '';
-    if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+    if (!in_array($remoteAddress, ['127.0.0.1', '::1'], true)
         || !$owner || !hash_equals(strtolower($owner), strtolower($login))) {
         header('Cache-Control: no-store');
         http_response_code(403);
         exit('Для доступа войди в Tailscale под аккаунтом владельца навигатора.');
     }
-} elseif (!preg_match('/^(localhost|127\.0\.0\.1)(?::\d+)?$/i', $_SERVER['HTTP_HOST'] ?? '')) {
+} elseif (!$lanRequest && !preg_match('/^(localhost|127\.0\.0\.1)(?::\d+)?$/iD', $host)) {
     http_response_code(400);
     exit('Открой сайт через 127.0.0.1.');
 }
 if ($private) session_name('MIREAPRIVATE');
 if ($competition) {
-    if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
+    if (!$lanRequest && !in_array($remoteAddress, ['127.0.0.1', '::1'], true)) {
         http_response_code(403);
         exit('Открой конкурсную версию на этом компьютере через 127.0.0.1.');
     }
@@ -132,6 +138,12 @@ $months = ['января', 'февраля', 'марта', 'апреля', 'ма
 $todayLabel = $weekdays[(int)$now->format('N') - 1] . ', ' . $now->format('j') . ' ' . $months[(int)$now->format('n') - 1];
 
 function h(mixed $value): string { return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+function privateLanIpv4(string $address): bool
+{
+    return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
+        && preg_match('/^(?:10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.)/', $address) === 1;
+}
+
 function routeTo(string $id = ''): string {
     global $demo;
     return '/' . ($demo || $id ? '?' . http_build_query(($demo ? ['demo'=>1] : []) + ($id ? ['subject'=>$id] : [])) : '');
