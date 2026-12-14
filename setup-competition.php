@@ -14,14 +14,17 @@ $db->exec("CREATE TABLE IF NOT EXISTS demo_users (
         id INTEGER PRIMARY KEY,
         username TEXT NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('student', 'organizer'))
+        role TEXT NOT NULL CHECK (role IN ('student', 'organizer', 'teacher'))
     );
     CREATE TABLE IF NOT EXISTS hackathons (
         id INTEGER PRIMARY KEY,
         author_id INTEGER NOT NULL REFERENCES demo_users(id),
         title TEXT NOT NULL,
         event_date TEXT NOT NULL,
-        skills TEXT NOT NULL
+        skills TEXT NOT NULL,
+        participant_points INTEGER NOT NULL DEFAULT 2 CHECK (participant_points BETWEEN 0 AND 10),
+        prize_points INTEGER NOT NULL DEFAULT 4 CHECK (prize_points BETWEEN 0 AND 10),
+        winner_points INTEGER NOT NULL DEFAULT 6 CHECK (winner_points BETWEEN 0 AND 10)
     );
     CREATE TABLE IF NOT EXISTS team_posts (
         id INTEGER PRIMARY KEY,
@@ -37,17 +40,15 @@ $db->exec("CREATE TABLE IF NOT EXISTS demo_users (
         student_id INTEGER NOT NULL REFERENCES demo_users(id),
         message TEXT NOT NULL,
         PRIMARY KEY (post_id, student_id)
-    );
-    CREATE TABLE IF NOT EXISTS demo_rating (
-        id INTEGER PRIMARY KEY REFERENCES demo_users(id),
-        grades TEXT NOT NULL,
-        activity TEXT NOT NULL
     );");
+
+competitionUpgrade($db);
 
 $accounts = [
     'student-demo' => 'student',
     'student-team' => 'student',
     'organizer-demo' => 'organizer',
+    'teacher-demo' => 'teacher',
 ];
 $insert = $db->prepare('INSERT INTO demo_users (username, password_hash, role) VALUES (?, ?, ?)
     ON CONFLICT(username) DO NOTHING');

@@ -1,4 +1,4 @@
-const form = document.querySelector('.actions form');
+const form = document.querySelector('.actions form[data-refresh]');
 form?.addEventListener('submit', () => {
     const button = form.querySelector('button');
     button.disabled = true;

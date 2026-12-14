@@ -58,6 +58,13 @@ const resources = new Map([
     ['/style.css', ['text/css; charset=utf-8', readFileSync(new URL('public/style.css', root))]],
     ['/portal.css', ['text/css; charset=utf-8', readFileSync(new URL('public/portal.css', root))]],
     ['/connect.js', ['text/javascript; charset=utf-8', readFileSync(new URL('public/connect.js', root))]],
+    ['/student-ui-v10.css', ['text/css; charset=utf-8', readFileSync(new URL('public/student-ui-v10.css', root))]],
+    ['/student-whatif-v13.css', ['text/css; charset=utf-8', readFileSync(new URL('public/student-whatif-v13.css', root))]],
+    ['/student-whatif-v13.js', ['text/javascript; charset=utf-8', readFileSync(new URL('public/student-whatif-v13.js', root))]],
+    ['/student-calendar-v15.css', ['text/css; charset=utf-8', readFileSync(new URL('public/student-calendar-v15.css', root))]],
+    ['/student-home-v17.css', ['text/css; charset=utf-8', readFileSync(new URL('public/student-home-v17.css', root))]],
+    ['/student-layout-v18.css', ['text/css; charset=utf-8', readFileSync(new URL('public/student-layout-v18.css', root))]],
+    ['/student-layout-v19.css', ['text/css; charset=utf-8', readFileSync(new URL('public/student-layout-v19.css', root))]],
 ]);
 const security = {
     'Cache-Control': 'no-store',

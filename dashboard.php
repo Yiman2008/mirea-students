@@ -26,6 +26,50 @@ function cleanSubjectName(string $title): string
     return $title === '1' ? '' : $title;
 }
 
+// Preserve the assessment type before stripping the suffix from the course name.
+function assessmentType(string $title): string
+{
+    if (preg_match('/(?<![\p{L}])экзамен(?![\p{L}])/iu', $title)) return 'Экзамен';
+    if (preg_match('/(?<![\p{L}])(?:дифференцированный\s+зач[её]т|зач[её]т\s+с\s+оценкой)(?![\p{L}])/iu', $title)) return 'Дифференцированный зачёт';
+    if (preg_match('/(?<![\p{L}])зач[её]т(?![\p{L}])/iu', $title)) return 'Зачёт';
+    return 'Форма контроля не указана';
+}
+
+// Only the explicitly specified control events are counted, not all graded tasks.
+// A passing grade is compared to the threshold for that particular event.
+function controlProgress(array $subject, array $settings = []): array
+{
+    $rules = $settings['currentControl'][$subject['id'] ?? ''] ?? $subject['course']['controlEvents'] ?? null;
+    if (!is_array($rules) || !$rules) return ['total'=>null, 'passed'=>0, 'unknown'=>0, 'percent'=>null, 'admitted'=>null, 'needed'=>null];
+    $total = count($rules);
+    $passed = 0;
+    $unknown = 0;
+    foreach ($rules as $event) {
+        if (!is_array($event)) { $unknown++; continue; }
+        // An explicit official completion status takes precedence over grades.
+        if (is_bool($event['passed'] ?? null)) {
+            $passed += (int) $event['passed'];
+            continue;
+        }
+        $threshold = $event['passGrade'] ?? null;
+        if (!is_numeric($threshold) || (float) $threshold <= 0 || !is_string($event['title'] ?? null)) { $unknown++; continue; }
+        $matches = array_values(array_filter($subject['course']['rows'] ?? [], fn ($row) => empty($row['total']) && comparisonKey($row['title'] ?? '') === comparisonKey($event['title'])));
+        if (count($matches) !== 1) { $unknown++; continue; }
+        if (!array_key_exists('grade', $matches[0]) || $matches[0]['grade'] === null) { $unknown++; continue; }
+        $grade = trim((string) $matches[0]['grade']);
+        $value = pointsFromGrade($grade);
+        if ($value !== null) {
+            $passed += (int) ($value >= (float) $threshold);
+        } elseif ($grade !== '' && !preg_match('/^(?:[-—–]+|нет оценки|не оценено|not graded)$/iu', $grade)) {
+            $unknown++;
+        }
+    }
+    $needed = (int) ceil($total * 0.75);
+    $percent = $unknown === 0 ? $passed * 100 / $total : null;
+    $admitted = $passed >= $needed ? true : ($passed + $unknown < $needed ? false : null);
+    return compact('total', 'passed', 'unknown', 'percent', 'admitted', 'needed');
+}
+
 function courseGradeTotal(array $course): string
 {
     $reported = trim((string) ($course['total'] ?? ''));
@@ -43,14 +87,44 @@ function courseGradeTotal(array $course): string
     return '—';
 }
 
-function currentControlTotal(array $course): string
+function categoryTotal(array $course, string $category): string
 {
     foreach ($course['rows'] ?? [] as $row) {
-        if (empty($row['total']) || !preg_match('/\bтекущий контроль\b/ui', trim($row['title'] ?? ''))) continue;
+        if (empty($row['total']) || !preg_match('/(?<![\p{L}])' . preg_quote($category, '/') . '(?![\p{L}])/iu', trim($row['title'] ?? ''))) continue;
         $value = trim((string) ($row['grade'] ?? ''));
         if ($value !== '' && !preg_match('/^[-—–]+$/u', $value)) return $value;
     }
     return '—';
+}
+
+function currentControlTotal(array $course): string
+{
+    return categoryTotal($course, 'текущий контроль');
+}
+
+// A known zero is shown as 0; a missing score stays unknown. Do not silently clamp a different source scale.
+function disciplinePointBars(array $subject): array
+{
+    $course = $subject['course'] ?? [];
+    $breakdown = $subject['pulse']['breakdown'] ?? [];
+    $score = static function (mixed $entry, int $max): array {
+        $value = $entry['value'] ?? null;
+        $scale = $entry['max'] ?? $max;
+        return ['value'=>is_numeric($value) && (float)$scale === (float)$max && $value >= 0 && $value <= $max ? (float)$value : null, 'max'=>$max];
+    };
+    $category = static function (string $grade, mixed $fallback, int $max) use ($score): array {
+        $value = pointsFromGrade($grade);
+        if ($value === null) return $score($fallback, $max);
+        $scale = preg_match('/(?:\/|из)\s*(\d+(?:[.,]\d+)?)$/iu', $grade, $match) ? pointsFromGrade($match[1]) : $max;
+        return $score(['value'=>$value,'max'=>$scale], $max);
+    };
+    return [
+        'Баллы за посещаемость'=>$score($breakdown['attendance'] ?? null, 20),
+        'Баллы за достижения'=>$score($breakdown['achievements'] ?? null, 10),
+        'Баллы за контрольные работы'=>$category(currentControlTotal($course), $breakdown['brsCurrent'] ?? null, 40),
+        'Баллы за доп. достижения'=>$score($breakdown['extraAchievements'] ?? null, 10),
+        'Баллы за семестровый контроль'=>$category(categoryTotal($course, 'семестровый контроль'), $breakdown['semesterControl'] ?? null, 40),
+    ];
 }
 
 function pointsFromGrade(string $grade): ?float
@@ -142,33 +216,72 @@ function coursework(array $data, array $pulse, array $settings, DateTimeImmutabl
     $subjects = [];
     $source = $data['grades'] ?? [];
     if ($demo) {
-        $source['courses'] = [
-            ['id'=>'101','title'=>'Базы данных','total'=>'37','rows'=>[['title'=>'JOIN','grade'=>'8 / 10']]],
-            ['id'=>'102','title'=>'Архитектура предприятия','total'=>'24,3','rows'=>[
-                ['title'=>'Моделирование процессов','grade'=>'—'],
-                ['title'=>'Модели предприятия','grade'=>'10'],
-                ['title'=>'Описание архитектуры','grade'=>'—'],
-                ['title'=>'Итого в категории «Текущий контроль»','grade'=>'10 / 40','total'=>true],
+        // Synthetic semester; this is not a student's actual timetable.
+        // [id, title, assessment, attendance, achievements, extra achievements, semester control, reported Pulse TK, events]
+        // Event: [title, maximum, passing threshold, grade (null = not graded), due date offset, optional schedule].
+        // Schedule: [kind (kr/test), opening date YYYY-MM-DD, optional end of control week YYYY-MM-DD].
+        // Fixed dates are synthetic, not a group timetable; existing submission deadlines remain independent.
+        $fixtures = [
+            ['101','Базы данных','Экзамен',15,2,0,0,20,[
+                ['JOIN',10,5,8,null], ['Нормализация базы данных',10,5,6,null],
+                ['Индексы и транзакции',10,5,6,null], ['Проект базы данных',10,5,null,'+4 days',['kr','2026-12-06','2026-12-12']],
             ]],
-            ['id'=>'103','title'=>'Прикладная математика','total'=>'','rows'=>[['title'=>'Задачи по вероятности','grade'=>'—']]],
-            ['id'=>'104','title'=>'Иностранный язык (английский)','total'=>'8','rows'=>[
-                ['title'=>'Итого в категории «Текущий контроль»','grade'=>'8','total'=>true],
+            ['102','Архитектура предприятия','Экзамен',14.3,0,0,0,10,[
+                ['Моделирование процессов',10,5,null,'+5 hours',['kr','2026-12-06','2026-12-12']], ['Модели предприятия',10,5,10,null],
+                ['Описание архитектуры',20,10,null,'+6 days',['kr','2026-12-13','2026-12-19']],
+            ]],
+            ['103','Прикладная математика','Экзамен',12,3,1,0,17,[
+                ['Задачи по вероятности',10,5,null,'+3 days',['test','2026-12-10']], ['Линейные модели',10,5,8,null],
+                ['Оптимизация',10,5,9,null], ['Численные методы',10,5,null,'+7 days',['kr','2026-12-13','2026-12-19']],
+            ]],
+            ['104','Иностранный язык (английский)','Зачёт',15,2,0,0,0,[
+                ['Лексический тест',10,5,8,null,['test','2026-12-01']], ['Устный опрос',30,15,null,'+5 days'],
+            ]],
+            ['105','Дискретная математика','Экзамен',18,4,2,0,34,[
+                ['Множества и отношения',5,3,5,null], ['Графы',5,3,5,null], ['Комбинаторика',5,3,5,null],
+                ['Логика высказываний',5,3,5,null], ['Булевы функции',5,3,5,null], ['Деревья',5,3,3,null],
+                ['Рекуррентные соотношения',5,3,3,null], ['Итоговая контрольная',5,3,3,null,['kr','2026-12-06','2026-12-12']],
+            ]],
+            ['106','Алгоритмы и структуры данных','Экзамен',16,5,3,0,24,[
+                ['Анализ сложности',10,5,8,null], ['Сортировки',10,5,9,null],
+                ['Деревья поиска',10,5,7,null], ['Алгоритмы на графах',10,5,null,'+1 day',['test','2026-12-10']],
+            ]],
+            ['107','Веб-разработка','Зачёт',20,6,4,32,36,[
+                ['HTML и CSS',10,5,10,null], ['JavaScript',10,5,9,null],
+                ['Работа с API',10,5,8,null], ['Итоговый проект',10,5,9,null],
             ]],
         ];
-        $source['calendar'] = [
-            ['course'=>'102','title'=>'Моделирование процессов','due'=>$now->modify('+5 hours')->format(DATE_ATOM)],
-            ['course'=>'103','title'=>'Задачи по вероятности','due'=>$now->modify('+3 days')->format('Y-m-d')],
-        ];
-        $pulse[] = ['title'=>'Архитектура предприятия',
-            'breakdown'=>['attendance'=>['value'=>14.3,'max'=>20], 'brsTotal'=>['value'=>24.3,'max'=>120], 'brsCurrent'=>['value'=>10,'max'=>40]],
-        ];
-        $pulse[] = ['title'=>'Иностранный язык (английский)',
-            'breakdown'=>['attendance'=>['value'=>15,'max'=>20], 'achievements'=>['value'=>2,'max'=>10], 'english'=>true,
-                'brsTotal'=>['value'=>17,'max'=>120], 'brsCurrent'=>['value'=>0,'max'=>40]],
-        ];
+        $source = ['courses'=>[], 'calendar'=>[]];
+        $pulse = [];
+        foreach ($fixtures as [$id,$title,$type,$attendance,$achievement,$extra,$semester,$pulseCurrent,$events]) {
+            $rows = $rules = [];
+            $current = 0;
+            foreach ($events as $fixtureEvent) {
+                [$event,$max,$threshold,$grade,$due] = $fixtureEvent;
+                $schedule = $fixtureEvent[5] ?? null;
+                $current += $grade ?? 0;
+                $rows[] = ['title'=>$event, 'grade'=>$grade === null ? '—' : formatScore($grade) . ' / ' . $max];
+                $rules[] = ['title'=>$event, 'passGrade'=>$threshold, 'maxGrade'=>$max] + (is_array($schedule) ? ['schedule'=>$schedule] : []);
+                if ($due !== null) $source['calendar'][] = ['course'=>$id,'title'=>$event,'due'=>$now->modify($due)->format(DATE_ATOM)];
+            }
+            $rows[] = ['title'=>'Итого в категории «Текущий контроль»','grade'=>formatScore($current) . ' / 40','total'=>true];
+            $rows[] = ['title'=>'Итого в категории «Семестровый контроль»','grade'=>formatScore($semester) . ' / 40','total'=>true];
+            $total = $current + $attendance + $achievement + $extra + $semester;
+            $source['courses'][] = ['id'=>$id,'title'=>$title,'assessmentType'=>$type,'controlEvents'=>$rules,'total'=>formatScore($total),'rows'=>$rows];
+            $pulse[] = ['title'=>$title, 'breakdown'=>[
+                'attendance'=>['value'=>$attendance,'max'=>20],
+                'achievements'=>['value'=>$achievement,'max'=>10],
+                'extraAchievements'=>['value'=>$extra,'max'=>10],
+                'semesterControl'=>['value'=>$semester,'max'=>40],
+                'brsTotal'=>['value'=>round($total-$current+$pulseCurrent,2),'max'=>120],
+                'brsCurrent'=>['value'=>$pulseCurrent,'max'=>40],
+                'attendanceIncludesPractice'=>true,
+            ]];
+        }
     }
     $modules = [];
     foreach ($source['courses'] ?? [] as $course) {
+        $course['assessmentType'] ??= assessmentType($course['title']);
         $course['title'] = cleanSubjectName($course['title']);
         if ($course['title'] === '') continue;
         $id = 'sdo-' . $course['id'];
@@ -227,6 +340,8 @@ function coursework(array $data, array $pulse, array $settings, DateTimeImmutabl
         $subject['id'] = $id;
         $subject['tasks'] = reconciledTasks($subject, $now, $settings);
         $subject['score'] = subjectScore($subject);
+        $subject['assessmentType'] = $settings['assessmentTypes'][$id] ?? $subject['course']['assessmentType'] ?? 'Форма контроля не указана';
+        $subject['controlProgress'] = controlProgress($subject, $settings);
     }
     unset($subject);
     uasort($subjects, fn ($a, $b) => strnatcmp(subjectKey($a['title']), subjectKey($b['title'])));

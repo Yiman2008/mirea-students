@@ -13,3 +13,10 @@
 !deploy/*.sh
 !deploy/*.conf
 !deploy/*.mjs
+
+!calendar.php
+!competition.php
+!teacher.php
+!teacher-data.php
+!hackathons.php
+!setup-competition.php
