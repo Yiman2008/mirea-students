@@ -35,34 +35,38 @@ function assessmentType(string $title): string
     return 'Форма контроля не указана';
 }
 
-// Only the explicitly specified control events are counted, not all graded tasks.
-// A passing grade is compared to the threshold for that particular event.
-function controlProgress(array $subject, array $settings = []): array
+function controlEvents(array $subject, array $settings): array
 {
     $rules = $settings['currentControl'][$subject['id'] ?? ''] ?? $subject['course']['controlEvents'] ?? null;
-    if (!is_array($rules) || !$rules) return ['total'=>null, 'passed'=>0, 'unknown'=>0, 'percent'=>null, 'admitted'=>null, 'needed'=>null];
+    return is_array($rules) ? $rules : [];
+}
+
+function controlEventPassed(mixed $event, array $rows): ?bool
+{
+    if (!is_array($event)) return null;
+    if (is_bool($event['passed'] ?? null)) return $event['passed'];
+    $threshold = $event['passGrade'] ?? null;
+    if (!is_numeric($threshold) || (float) $threshold <= 0 || !is_string($event['title'] ?? null)) return null;
+
+    $matches = array_values(array_filter($rows, fn ($row) => empty($row['total']) && comparisonKey($row['title'] ?? '') === comparisonKey($event['title'])));
+    if (count($matches) !== 1 || !isset($matches[0]['grade'])) return null;
+    $grade = trim((string) $matches[0]['grade']);
+    $value = pointsFromGrade($grade);
+    if ($value !== null) return $value >= (float) $threshold;
+    return $grade === '' || preg_match('/^(?:[-—–]+|нет оценки|не оценено|not graded)$/iu', $grade) ? false : null;
+}
+
+function controlProgress(array $subject, array $settings = []): array
+{
+    $rules = controlEvents($subject, $settings);
+    if (!$rules) return ['total'=>null, 'passed'=>0, 'unknown'=>0, 'percent'=>null, 'admitted'=>null, 'needed'=>null];
     $total = count($rules);
     $passed = 0;
     $unknown = 0;
     foreach ($rules as $event) {
-        if (!is_array($event)) { $unknown++; continue; }
-        // An explicit official completion status takes precedence over grades.
-        if (is_bool($event['passed'] ?? null)) {
-            $passed += (int) $event['passed'];
-            continue;
-        }
-        $threshold = $event['passGrade'] ?? null;
-        if (!is_numeric($threshold) || (float) $threshold <= 0 || !is_string($event['title'] ?? null)) { $unknown++; continue; }
-        $matches = array_values(array_filter($subject['course']['rows'] ?? [], fn ($row) => empty($row['total']) && comparisonKey($row['title'] ?? '') === comparisonKey($event['title'])));
-        if (count($matches) !== 1) { $unknown++; continue; }
-        if (!array_key_exists('grade', $matches[0]) || $matches[0]['grade'] === null) { $unknown++; continue; }
-        $grade = trim((string) $matches[0]['grade']);
-        $value = pointsFromGrade($grade);
-        if ($value !== null) {
-            $passed += (int) ($value >= (float) $threshold);
-        } elseif ($grade !== '' && !preg_match('/^(?:[-—–]+|нет оценки|не оценено|not graded)$/iu', $grade)) {
-            $unknown++;
-        }
+        $complete = controlEventPassed($event, $subject['course']['rows'] ?? []);
+        $passed += (int) ($complete === true);
+        $unknown += (int) ($complete === null);
     }
     $needed = (int) ceil($total * 0.75);
     $percent = $unknown === 0 ? $passed * 100 / $total : null;
@@ -393,11 +397,91 @@ function reconciledTasks(array $subject, DateTimeImmutable $now, array $settings
         $note = $priority === 'overdue' ? 'Срок прошёл. Проверь возможность сдачи.' : '';
         $minutes = (int) ($settings['minutes'][$title] ?? 0);
         if ($minutes < 1) $minutes = preg_match('/тест|опрос/iu', $title) ? 25 : (preg_match('/лаборатор|проект/iu', $title) ? 90 : 45);
-        $result[] = compact('title', 'grade', 'hasGrade', 'due', 'priority', 'note', 'minutes')
+        $marks = [$sdo['mark'] ?? '', ...($sdo['markLabels'] ?? [])];
+        $status = 'unknown';
+        foreach ($marks as $mark) {
+            $status = match (comparisonKey($mark)) {
+                'сдано', 'отправлено', 'отправлено на оценивание', 'ожидает проверки', 'submitted', 'submitted for grading' => 'submitted',
+                'выполнено', 'зачтено', 'completed', 'done' => 'completed',
+                'на доработке', 'требует доработки', 'возвращено на доработку', 'returned for revision' => 'revision',
+                'в работе', 'черновик', 'отправлено как черновик', 'draft', 'in progress' => 'in-progress',
+                'не выполнено', 'не сдано', 'не отправлено', 'not submitted', 'not completed' => 'pending',
+                default => 'unknown',
+            };
+            if ($status !== 'unknown') break;
+        }
+        $result[] = compact('title', 'grade', 'hasGrade', 'due', 'priority', 'note', 'minutes', 'status')
             + ['subject' => $subject['title'], 'subjectId' => $subject['id'], 'url' => ($calendar['url'] ?? '') ?: ($sdo['url'] ?? '')];
     }
     usort($result, fn ($a, $b) => [$a['due']?->getTimestamp() ?? PHP_INT_MAX, $a['title']] <=> [$b['due']?->getTimestamp() ?? PHP_INT_MAX, $b['title']]);
     return $result;
+}
+
+function assignmentPlan(array $subjects, array $settings, DateTimeImmutable $now): array
+{
+    $groups = ['urgent' => [], 'next' => [], 'later' => []];
+    $tomorrow = $now->modify('tomorrow')->setTime(23, 59, 59);
+    $week = $now->modify('+7 days')->setTime(23, 59, 59);
+    foreach ($subjects as $subject) {
+        $control = $subject['controlProgress'];
+        $events = [];
+        foreach (controlEvents($subject, $settings) as $event) {
+            if (!is_array($event) || !is_string($event['title'] ?? null)) continue;
+            $name = comparisonKey($settings['aliases'][$event['title']] ?? $event['title']);
+            $events[$name][] = controlEventPassed($event, $subject['course']['rows'] ?? []);
+        }
+        $taskNames = array_map(fn ($task) => comparisonKey($settings['aliases'][$task['title']] ?? $task['title']), $subject['tasks']);
+        $nameCounts = array_count_values($taskNames);
+        foreach ($subject['tasks'] as $index => $task) {
+            $name = $taskNames[$index];
+            $matches = $events[$name] ?? [];
+            $isControl = $nameCounts[$name] === 1 && count($matches) === 1;
+            $passed = $isControl ? $matches[0] : null;
+            $due = $task['due'];
+            $status = $task['status'];
+            $redo = $status === 'revision' || ($passed === false && $task['hasGrade'] && $status !== 'submitted');
+            $completed = $passed === true || (!$redo && ($status === 'completed' || ($task['hasGrade'] && $status === 'unknown')));
+            $waiting = !$completed && $status === 'submitted';
+            $affectsAdmission = $isControl && $control['admitted'] !== true && !$completed;
+
+            $group = match (true) {
+                $completed, $waiting => 'later',
+                $due !== null && $due <= $tomorrow => 'urgent',
+                $affectsAdmission && $control['admitted'] === false && ($due === null || $due <= $week) => 'urgent',
+                $redo, $affectsAdmission, $due !== null && $due <= $week => 'next',
+                default => 'later',
+            };
+            $reason = match (true) {
+                $passed === true => 'Мероприятие текущего контроля зачтено.',
+                $completed && $status === 'completed' => 'Работа отмечена как выполненная.',
+                $completed => 'Работа оценена.',
+                $waiting => 'Работа отправлена и ожидает проверки.',
+                $due !== null && $due < $now => 'Срок прошёл. Проверь возможность сдачи.',
+                $due !== null && $due <= $tomorrow => 'Срок сдачи сегодня или завтра.',
+                $due !== null && $due <= $week => 'Срок сдачи в ближайшие семь дней.',
+                $due !== null => 'До срока сдачи больше недели.',
+                default => 'Срок сдачи не указан.',
+            };
+            if ($redo && !$completed) {
+                $reason = ($status === 'revision' ? 'Работа возвращена на доработку. ' : 'Работа пока не зачтена. ') . $reason;
+            } elseif ($status === 'in-progress' && !$completed) {
+                $reason = 'Работа уже начата. ' . $reason;
+            }
+            if ($affectsAdmission) {
+                $reason .= ' Учитывается для допуска.';
+            }
+            $task['note'] = $reason;
+            $task['minutes'] = $completed || $waiting ? 0 : $task['minutes'];
+            $task['priority'] = !$completed && !$waiting && $due !== null && $due < $now ? 'overdue' : $group;
+            $task['planOrder'] = [$completed || $waiting, !$affectsAdmission, $due?->getTimestamp() ?? PHP_INT_MAX, $task['subject'], $task['title']];
+            $groups[$group][] = $task;
+        }
+    }
+    foreach ($groups as &$tasks) {
+        usort($tasks, fn ($a, $b) => $a['planOrder'] <=> $b['planOrder']);
+    }
+    unset($tasks);
+    return $groups;
 }
 
 function taskDate(?string $date): ?DateTimeImmutable

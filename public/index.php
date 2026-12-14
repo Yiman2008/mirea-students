@@ -119,14 +119,7 @@ if (!$demo) {
 $subjects = coursework($data, $pulse, $settings, $now, $demo);
 $isCalendar = ($_GET['calendar'] ?? '') === '1';
 $active = $isCalendar ? null : ($subjects[$route] ?? null);
-$all = array_merge([], ...array_column($subjects, 'tasks'));
-$urgent = array_values(array_filter($all, fn ($task) => $task['priority'] === 'urgent'));
-$next = array_values(array_filter($all, fn ($task) => $task['priority'] === 'next'));
-$review = array_values(array_filter($all, fn ($task) => $task['priority'] === 'overdue'));
-foreach ([&$urgent, &$next, &$review] as &$queue) {
-    usort($queue, fn ($a, $b) => ($a['due']?->getTimestamp() ?? PHP_INT_MAX) <=> ($b['due']?->getTimestamp() ?? PHP_INT_MAX));
-}
-unset($queue);
+$plan = (!$isCalendar && !$active) ? assignmentPlan($subjects, $settings, $now) : [];
 $verified = count(array_filter($subjects, fn ($subject) => $subject['score']['status'] === 'matched'));
 $weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 $months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -192,7 +185,7 @@ function tasksList(array $tasks, string $empty): void {
             </div>
             <div class="taskmeta">
                 <strong class="taskdate <?= h($task['priority']) ?>"><?= h($task['due']?->format('d.m, H:i') ?? 'Без даты') ?></strong>
-                <span>≈ <?= h($task['minutes']) ?> мин</span>
+                <span><?= $task['minutes'] > 0 ? '≈ ' : '' ?><?= h($task['minutes']) ?> мин</span>
             </div>
         </article>
     <?php }
@@ -265,7 +258,7 @@ function whatIfEvents(array $subject): array
         <div class="hero-copy">
             <p class="eyebrow"><time datetime="<?= h($now->format('Y-m-d')) ?>"><?= h($todayLabel) ?></time></p>
             <h1><?= h($isCalendar ? 'Календарь' : ($active['title'] ?? 'Главная')) ?></h1>
-            <p class="hero-description"><?= $isCalendar ? 'Контрольные мероприятия, тесты и сроки сдачи' : ($active ? h($active['assessmentType']) : 'Баллы по предметам и ближайшие дедлайны') ?></p>
+            <p class="hero-description"><?= $isCalendar ? 'Контрольные мероприятия, тесты и сроки сдачи' : ($active ? h($active['assessmentType']) : 'Баллы по предметам и план выполнения заданий') ?></p>
         </div>
         <div class="actions">
             <button class="ghost menu-toggle" type="button" aria-controls="subject-menu" aria-expanded="false">Предметы</button>
@@ -291,8 +284,8 @@ function whatIfEvents(array $subject): array
         <?php require dirname(__DIR__) . '/calendar.php'; ?>
     <?php elseif (!$active): ?>
         <div class="metrics home-metrics">
-            <a class="metric urgent-metric" href="#urgent-tasks"><span>Сегодня и завтра</span><strong><?= count($urgent) ?></strong><small>Задачи с ближайшим сроком</small></a>
-            <div class="metric"><span>Работы с истёкшим сроком без оценки</span><strong><?= count($review) ?></strong></div>
+            <a class="metric urgent-metric" href="#urgent-tasks"><span>Сделать сейчас</span><strong><?= count($plan['urgent']) ?></strong></a>
+            <a class="metric" href="#next-tasks"><span>Запланировать на ближайшие дни</span><strong><?= count($plan['next']) ?></strong></a>
         </div>
         <section class="panel scoreboard">
             <header class="panelhead"><div><h2 id="scores-heading">Баллы по предметам</h2><p>Сводка по предметам текущего семестра</p></div>
@@ -315,13 +308,21 @@ function whatIfEvents(array $subject): array
                 </table></div>
             <?php endif; ?>
         </section>
-        <div class="content-grid home-task-grid">
-            <section class="panel primary" id="urgent-tasks">
-                <header class="panelhead"><div><h2>Срочные задачи</h2><p>Сначала работы с ближайшим сроком</p></div><span class="count"><?= count($urgent) ?></span></header>
-                <?php tasksList($urgent, 'Задач на сегодня и завтра среди загруженных сроков нет.'); ?>
-            </section>
-            <section class="panel"><header class="panelhead"><div><h2>Дальше по плану</h2><p>Задания со сроком позже завтрашнего дня</p></div></header><?php tasksList($next, 'Следующих задач с известным сроком пока нет.'); ?></section>
-        </div>
+        <section aria-labelledby="plan-heading">
+            <h2 id="plan-heading">ИИ-помощник</h2>
+            <div class="content-grid home-task-grid">
+                <?php foreach ([
+                    'urgent' => ['Сделать сейчас', 'Срочных работ нет.'],
+                    'next' => ['Запланировать на ближайшие дни', 'Работ для ближайших дней нет.'],
+                    'later' => ['Можно отложить', 'Нет работ, которые можно отложить.'],
+                ] as $group => [$label, $empty]): ?>
+                    <section class="panel<?= $group === 'urgent' ? ' primary' : '' ?>" id="<?= h($group) ?>-tasks">
+                        <header class="panelhead"><h3><?= h($label) ?></h3><span class="count"><?= count($plan[$group]) ?></span></header>
+                        <?php tasksList($plan[$group], $empty); ?>
+                    </section>
+                <?php endforeach; ?>
+            </div>
+        </section>
     <?php else:
         $breakdown = $active['pulse']['breakdown'] ?? [];
         $attendance = $breakdown['attendance'] ?? null;
@@ -403,7 +404,13 @@ function whatIfEvents(array $subject): array
                     <thead><tr><th>Задание</th><th>Срок</th><th>Оценка</th><th>Статус</th></tr></thead>
                     <tbody><?php foreach ($active['tasks'] as $task): ?>
                         <tr><th scope="row"><?= h($task['title']) ?></th><td><?= h($task['due']?->format('d.m, H:i') ?? '—') ?></td><td><?= h($task['grade'] === '' ? '—' : $task['grade']) ?></td>
-                        <td><span class="badge <?= $task['priority'] === 'overdue' ? 'warn' : '' ?>"><?= $task['hasGrade'] ? 'Есть оценка' : ($task['priority'] === 'overdue' ? 'Срок прошёл' : 'Без оценки') ?></span></td></tr>
+                        <td><span class="badge <?= $task['priority'] === 'overdue' && $task['status'] === 'unknown' ? 'warn' : '' ?>"><?= match ($task['status']) {
+                            'submitted' => 'Отправлено на проверку',
+                            'completed' => 'Выполнено',
+                            'revision' => 'На доработке',
+                            'in-progress' => 'В работе',
+                            default => $task['hasGrade'] ? 'Есть оценка' : ($task['priority'] === 'overdue' ? 'Срок прошёл' : 'Без оценки'),
+                        } ?></span></td></tr>
                     <?php endforeach; ?></tbody>
                 </table></div>
             <?php else: ?><p class="empty">Работы по этому предмету пока не загружены.</p><?php endif; ?>
