@@ -1,14 +1,19 @@
 <?php
 declare(strict_types=1);
 
+if (!in_array($competitionUser['role'], ['student', 'organizer'], true)) {
+    http_response_code(403); exit('Доступ запрещён.');
+}
 $organizer = $competitionUser['role'] === 'organizer';
 $userId = (int) $competitionUser['id'];
 $kinds = ['seek_team' => 'Ищу команду', 'seek_member' => 'Ищу участника'];
-$events = $competitionDb->query('SELECT id, title, event_date, skills FROM hackathons ORDER BY event_date, id')->fetchAll();
+$events = $competitionDb->query('SELECT id, author_id, title, event_date, skills, participant_points, prize_points, winner_points FROM hackathons ORDER BY event_date, id')->fetchAll();
 $eventsById = array_column($events, null, 'id');
 $selected = filter_var($_GET['event'] ?? ($events[0]['id'] ?? null), FILTER_VALIDATE_INT);
 $event = $eventsById[$selected] ?? null;
 $boardUrl = '/?hackathons=1' . ($event ? '&event=' . $event['id'] : '');
+$editable = $organizer && $event && (int) $event['author_id'] === $userId;
+$editing = $editable && (($_GET['edit'] ?? '') === '1' || ($_POST['action'] ?? '') === 'edit');
 $error = '';
 $status = $_SESSION['board_status'] ?? '';
 unset($_SESSION['board_status']);
@@ -31,16 +36,40 @@ function boardText(string $key, int $maxLength, string $label): string
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     competitionCsrfCheck();
     $action = boardValue($_POST, 'action');
-    $allowed = $organizer ? ['publish'] : ['post', 'respond'];
+    $allowed = $organizer ? ['publish', 'edit', 'delete'] : ['post', 'respond'];
     if (!in_array($action, $allowed, true)) {
         http_response_code(403);
         exit('Это действие недоступно для твоей роли.');
     }
 
     try {
-        if ($action === 'publish') {
+        if ($action === 'delete') {
+            if (!$editable || ($_POST['confirm_delete'] ?? '') !== '1') throw new DomainException('Подтверди удаление своего хакатона.');
+            $competitionDb->beginTransaction();
+            try {
+                $query = $competitionDb->prepare('DELETE FROM team_responses WHERE post_id IN (SELECT id FROM team_posts WHERE hackathon_id = ?)');
+                $query->execute([$event['id']]);
+                $query = $competitionDb->prepare('DELETE FROM team_posts WHERE hackathon_id = ?');
+                $query->execute([$event['id']]);
+                $query = $competitionDb->prepare('DELETE FROM hackathons WHERE id = ? AND author_id = ?');
+                $query->execute([$event['id'], $userId]);
+                if (!$query->rowCount()) throw new DomainException('Хакатон уже удалён или недоступен.');
+                $competitionDb->commit();
+            } catch (Throwable $e) {
+                $competitionDb->rollBack(); throw $e;
+            }
+            $boardUrl = '/?hackathons=1';
+            $_SESSION['board_status'] = 'Хакатон удалён.';
+        } elseif (in_array($action, ['publish', 'edit'], true)) {
+            if ($action === 'edit' && !$editable) throw new DomainException('Можно редактировать только свой хакатон.');
             $title = boardText('title', 90, 'Название');
-            $skills = boardText('skills', 120, 'Навыки');
+            $points = [];
+            foreach (['participant_points', 'prize_points', 'winner_points'] as $field) {
+                $value = filter_var($_POST[$field] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0, 'max_range'=>10]]);
+                if ($value === false) throw new DomainException('Баллы должны быть целыми числами от 0 до 10.');
+                $points[] = $value;
+            }
+            if ($points[0] > $points[1] || $points[1] > $points[2]) throw new DomainException('Баллы: участие ≤ призовое место ≤ победа.');
             $date = boardValue($_POST, 'event_date');
             $parsedDate = preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date)
                 ? DateTimeImmutable::createFromFormat('!Y-m-d', $date)
@@ -48,10 +77,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$parsedDate || $parsedDate->format('Y-m-d') !== $date) {
                 throw new DomainException('Укажи существующую дату хакатона.');
             }
-            $write = $competitionDb->prepare('INSERT INTO hackathons (author_id, title, event_date, skills) VALUES (?, ?, ?, ?)');
-            $write->execute([$userId, $title, $date, $skills]);
-            $boardUrl = '/?hackathons=1&event=' . $competitionDb->lastInsertId();
-            $_SESSION['board_status'] = 'Хакатон опубликован.';
+            if ($action === 'edit') {
+                $write = $competitionDb->prepare('UPDATE hackathons SET title=?, event_date=?, participant_points=?, prize_points=?, winner_points=? WHERE id=? AND author_id=?');
+                $write->execute([$title, $date, ...$points, $event['id'], $userId]);
+                $_SESSION['board_status'] = 'Изменения сохранены.';
+            } else {
+                $write = $competitionDb->prepare('INSERT INTO hackathons (author_id, title, event_date, skills, participant_points, prize_points, winner_points) VALUES (?, ?, ?, ?, ?, ?, ?)');
+                $write->execute([$userId, $title, $date, '', ...$points]);
+                $boardUrl = '/?hackathons=1&event=' . $competitionDb->lastInsertId();
+                $_SESSION['board_status'] = 'Хакатон опубликован.';
+            }
         } elseif (!$event) {
             throw new DomainException('Выбери опубликованный хакатон.');
         } elseif ($action === 'post') {
@@ -89,18 +124,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$roleFilter = boardValue($_GET, 'role');
-$skillFilter = boardValue($_GET, 'skill');
 $posts = [];
 $replies = [];
 if ($event && !$organizer) {
     $query = $competitionDb->prepare('SELECT team_posts.*, demo_users.username FROM team_posts
         JOIN demo_users ON demo_users.id = team_posts.author_id WHERE hackathon_id = ? ORDER BY team_posts.id DESC');
     $query->execute([$event['id']]);
-    $posts = array_filter($query->fetchAll(), static function (array $post) use ($roleFilter, $skillFilter): bool {
-        return preg_match('/' . preg_quote($roleFilter, '/') . '/iu', $post['team_role'])
-            && preg_match('/' . preg_quote($skillFilter, '/') . '/iu', $post['skills']);
-    });
+    $posts = $query->fetchAll();
     $query = $competitionDb->prepare('SELECT team_responses.*, demo_users.username FROM team_responses
         JOIN team_posts ON team_posts.id = team_responses.post_id
         JOIN demo_users ON demo_users.id = team_responses.student_id
@@ -116,26 +146,36 @@ function boardInput(string $key, string $label, int $limit, string $value = ''):
 {
     ?><label><?= h($label) ?><input name="<?= h($key) ?>" maxlength="<?= h($limit) ?>" value="<?= h($value) ?>" required></label><?php
 }
+
+function boardEventDateLabel(string $date): string
+{
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    if (!$parsed) {
+        return $date;
+    }
+    $months = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+    return $parsed->format('j') . ' ' . $months[(int)$parsed->format('n') - 1] . ' ' . $parsed->format('Y');
+}
 ?>
 <!doctype html>
 <html lang="ru"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Хакатоны и команды · Учебный навигатор</title>
-    <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/portal.css">
+    <title>Хакатоны и команды · Студент</title>
+    <link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/student-layout-v18.css"><script src="/ui.js" defer></script>
 </head>
-<body><main class="rating-page board-page">
+<body<?= !$organizer ? ' class="with-rail"' : '' ?>>
+<?php if (!$organizer): renderRail(coursework([], [], [], new DateTimeImmutable(), true), 'teams', '', true); endif; ?>
+<main class="board-page">
     <header class="hero hero-subject">
         <div class="hero-copy">
-            <p class="eyebrow"><?= h(COMPETITION_ROLES[$competitionUser['role']]) ?> · <?= h($competitionUser['username']) ?></p>
             <h1>Хакатоны и команды</h1>
-            <p class="hero-description">Конкурсный режим на синтетических данных</p>
         </div>
         <div class="actions">
-            <?php if (!$organizer): ?><a href="/" class="button ghost">Учебный навигатор</a><?php endif; ?>
+            <?php if (!$organizer): ?><button class="ghost menu-toggle" type="button" aria-controls="subject-menu" aria-expanded="false">Меню</button><?php endif; ?>
             <?php competitionLogoutForm(); ?>
         </div>
     </header>
-    <?php if ($error !== ''): ?><p class="notice rating-error" role="alert"><?= h($error) ?></p><?php endif; ?>
+    <?php if ($error !== ''): ?><p class="notice form-error" role="alert"><?= h($error) ?></p><?php endif; ?>
     <?php if ($status !== ''): ?><p class="notice" role="status"><?= h($status) ?></p><?php endif; ?>
     <div class="content-grid">
         <section class="panel board-events">
@@ -143,9 +183,9 @@ function boardInput(string $key, string $label, int $limit, string $value = ''):
             <?php if (!$events): ?><p>Опубликованных хакатонов пока нет.</p><?php endif; ?>
             <?php if ($events): ?><nav aria-label="Хакатоны">
                 <?php foreach ($events as $item): ?>
-                    <a href="/?hackathons=1&amp;event=<?= h($item['id']) ?>" <?= $event && $item['id'] === $event['id'] ? 'aria-current="page"' : '' ?>>
+                    <a class="event-list-link" href="/?hackathons=1&amp;event=<?= h($item['id']) ?>" <?= $event && $item['id'] === $event['id'] ? 'aria-current="page"' : '' ?>>
                         <strong><?= h($item['title']) ?></strong>
-                        <time datetime="<?= h($item['event_date']) ?>"><?= h(date('d.m.Y', strtotime($item['event_date']))) ?></time>
+                        <time datetime="<?= h($item['event_date']) ?>"><?= h(boardEventDateLabel($item['event_date'])) ?></time>
                     </a>
                 <?php endforeach; ?>
             </nav><?php endif; ?>
@@ -153,24 +193,44 @@ function boardInput(string $key, string $label, int $limit, string $value = ''):
 
         <?php if ($organizer): ?>
             <section class="panel">
-                <h2>Опубликовать хакатон</h2>
+                <h2><?= $editing ? 'Редактировать хакатон' : 'Опубликовать хакатон' ?></h2>
+                <?php $eventForm = $_SERVER['REQUEST_METHOD'] === 'POST' && in_array(boardValue($_POST, 'action'), ['publish','edit'], true) ? $_POST : ($editing ? $event : []); ?>
                 <form method="post" class="portal-form" action="<?= h($boardUrl) ?>">
                     <?php competitionCsrfInput(); ?>
-                    <input type="hidden" name="action" value="publish">
-                    <?php boardInput('title', 'Название хакатона', 90, boardValue($_POST, 'title')); ?>
-                    <label>Дата<input type="date" name="event_date" value="<?= h(boardValue($_POST, 'event_date')) ?>" required></label>
-                    <?php boardInput('skills', 'Навыки, например Python, дизайн', 120, boardValue($_POST, 'skills')); ?>
-                    <button type="submit">Опубликовать хакатон</button>
+                    <input type="hidden" name="action" value="<?= $editing ? 'edit' : 'publish' ?>">
+                    <?php boardInput('title', 'Название хакатона', 90, boardValue($eventForm, 'title')); ?>
+                    <label>Дата<input type="date" name="event_date" value="<?= h(boardValue($eventForm, 'event_date')) ?>" required></label>
+                    <fieldset class="reward-form"><legend>Баллы за достижения</legend>
+                    <?php foreach (['participant_points'=>['За участие',2], 'prize_points'=>['За призовое место',4], 'winner_points'=>['За победу',6]] as $key=>[$label,$default]): ?>
+                        <label><?= h($label) ?><input type="number" name="<?= h($key) ?>" min="0" max="10" step="1" value="<?= h($eventForm[$key] ?? $default) ?>" required></label>
+                    <?php endforeach; ?>
+                    </fieldset>
+                    <div class="actions"><button type="submit"><?= $editing ? 'Сохранить изменения' : 'Опубликовать хакатон' ?></button><?php if ($editing): ?><a href="<?= h($boardUrl) ?>">Отмена</a><?php endif; ?></div>
                 </form>
             </section>
         <?php endif; ?>
     </div>
 
     <?php if ($event): ?>
-        <section class="panel board-section">
-            <h2><?= h($event['title']) ?></h2>
-            <p>Навыки: <?= h($event['skills']) ?></p>
-            <p>Учебные баллы: участие +<?= DEMO_HACKATHON_POINTS['participant'] ?>, призовое место +<?= DEMO_HACKATHON_POINTS['prize'] ?>, победа +<?= DEMO_HACKATHON_POINTS['winner'] ?>.</p>
+        <section class="panel board-section event-summary-panel">
+            <div class="event-summary-main">
+                <h2><?= h($event['title']) ?></h2>
+                <p class="event-date-large"><?= h(boardEventDateLabel($event['event_date'])) ?></p>
+                <div class="event-points-inline" aria-label="Баллы за достижения">
+                    <?php foreach (['participant_points'=>'За участие', 'prize_points'=>'За призовое место', 'winner_points'=>'За победу'] as $key=>$label): ?>
+                        <span class="event-point-pill"><strong><?= h($label) ?></strong><small>+<?= h($event[$key]) ?> баллов</small></span>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+            <?php if ($editable): ?>
+                <div class="actions event-actions"><a class="button event-edit" href="<?= h($boardUrl . '&edit=1') ?>">Редактировать</a>
+                <details class="event-delete"><summary>Удалить хакатон</summary><form method="post" action="<?= h($boardUrl) ?>" class="portal-form">
+                    <?php competitionCsrfInput(); ?><input type="hidden" name="action" value="delete">
+                    <p>Объявления команд и отклики этого хакатона тоже будут удалены.</p>
+                    <label class="confirm-check"><input type="checkbox" name="confirm_delete" value="1" required> Подтверждаю удаление</label>
+                    <button class="danger-button" type="submit">Удалить окончательно</button>
+                </form></details></div>
+            <?php endif; ?>
         </section>
     <?php endif; ?>
 
@@ -178,14 +238,7 @@ function boardInput(string $key, string $label, int $limit, string $value = ''):
         <div class="content-grid board-section">
             <section class="panel">
                 <h2>Объявления команд</h2>
-                <form method="get" class="portal-form" action="/">
-                    <input type="hidden" name="hackathons" value="1">
-                    <input type="hidden" name="event" value="<?= h($event['id']) ?>">
-                    <label>Фильтр по роли<input name="role" maxlength="60" value="<?= h($roleFilter) ?>"></label>
-                    <label>Фильтр по навыку<input name="skill" maxlength="120" value="<?= h($skillFilter) ?>"></label>
-                    <div class="actions"><button type="submit">Найти</button><a href="<?= h($boardUrl) ?>">Сбросить фильтры</a></div>
-                </form>
-                <?php if (!$posts): ?><p>Объявлений по этому запросу нет.</p><?php endif; ?>
+                <?php if (!$posts): ?><p>Объявлений пока нет.</p><?php endif; ?>
                 <?php foreach ($posts as $post): ?>
                     <article class="board-post">
                         <h3><?= h($kinds[$post['kind']]) ?> · <?= h($post['team_role']) ?></h3>

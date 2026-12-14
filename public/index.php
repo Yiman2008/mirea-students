@@ -71,21 +71,17 @@ if ($competition) {
         session_regenerate_id(true);
         competitionRedirect('/');
     }
+    if ($competitionUser['role'] === 'teacher') {
+        require dirname(__DIR__) . '/teacher.php';
+        exit;
+    }
     if (($_GET['hackathons'] ?? '') === '1') {
         require dirname(__DIR__) . '/hackathons.php';
         exit;
     }
     if ($competitionUser['role'] === 'organizer') {
-        if (($_GET['rating'] ?? '') === '1') {
-            http_response_code(403);
-            exit('Калькулятор доступен студентам.');
-        }
         competitionRedirect('/?hackathons=1');
     }
-}
-if (($_GET['rating'] ?? '') === '1') {
-    require dirname(__DIR__) . '/rating.php';
-    exit;
 }
 $demo = $competition || ($_GET['demo'] ?? '') === '1';
 $settings = $competition ? [] : config();
@@ -121,7 +117,8 @@ if (!$demo) {
     }
 }
 $subjects = coursework($data, $pulse, $settings, $now, $demo);
-$active = $subjects[$route] ?? null;
+$isCalendar = ($_GET['calendar'] ?? '') === '1';
+$active = $isCalendar ? null : ($subjects[$route] ?? null);
 $all = array_merge([], ...array_column($subjects, 'tasks'));
 $urgent = array_values(array_filter($all, fn ($task) => $task['priority'] === 'urgent'));
 $next = array_values(array_filter($all, fn ($task) => $task['priority'] === 'next'));
@@ -130,14 +127,20 @@ foreach ([&$urgent, &$next, &$review] as &$queue) {
     usort($queue, fn ($a, $b) => ($a['due']?->getTimestamp() ?? PHP_INT_MAX) <=> ($b['due']?->getTimestamp() ?? PHP_INT_MAX));
 }
 unset($queue);
-$linked = count(array_filter($subjects, fn ($subject) => isset($subject['course'], $subject['pulse'])));
 $verified = count(array_filter($subjects, fn ($subject) => $subject['score']['status'] === 'matched'));
-$latest = $data['grades']['updated'] ?? null;
 $weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 $months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 $todayLabel = $weekdays[(int)$now->format('N') - 1] . ', ' . $now->format('j') . ' ' . $months[(int)$now->format('n') - 1];
 
 function h(mixed $value): string { return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+function renderPointBar(string $label, array $score): void {
+    ?>
+    <div class="bar point-bar"><div><span><?= h($label) ?></span><strong><?= $score['value'] === null ? 'Нет данных' : h(formatScore($score['value']) . ' из ' . $score['max']) ?></strong></div>
+        <?php if ($score['value'] === null): ?><div class="point-track-missing" aria-label="<?= h($label . ': нет данных, максимум ' . $score['max']) ?>"></div>
+        <?php else: ?><progress max="<?= h($score['max']) ?>" value="<?= h($score['value']) ?>" aria-label="<?= h($label) ?>"></progress><?php endif; ?>
+    </div>
+    <?php
+}
 function privateLanIpv4(string $address): bool
 {
     return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
@@ -145,9 +148,33 @@ function privateLanIpv4(string $address): bool
 }
 
 function routeTo(string $id = ''): string {
-    global $demo;
+    global $demo, $competition;
+    $demo = $demo ?? $competition;
     return '/' . ($demo || $id ? '?' . http_build_query(($demo ? ['demo'=>1] : []) + ($id ? ['subject'=>$id] : [])) : '');
 }
+function renderRail(array $subjects, string $page, string $route, bool $competition): void {
+    global $demo;
+    ?>
+<aside class="rail" id="subject-menu" aria-label="Навигация">
+    <a class="brand" href="<?= h(routeTo()) ?>"><span class="brandmark">С</span><span class="railname">Студент</span></a>
+    <nav>
+        <a class="railitem <?= $page === 'home' ? 'selected' : '' ?>" href="<?= h(routeTo()) ?>" <?= $page === 'home' ? 'aria-current="page"' : '' ?>><span class="nav-icon" aria-hidden="true">⌂</span><span class="railname">Главная</span><span class="tip" aria-hidden="true">Главная</span></a>
+        <a class="railitem <?= $page === 'calendar' ? 'selected' : '' ?>" href="<?= h('/?' . http_build_query(($demo ?? false) ? ['calendar'=>1, 'demo'=>1] : ['calendar'=>1])) ?>" aria-label="Календарь" <?= $page === 'calendar' ? 'aria-current="page"' : '' ?>><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2M8 17h2"/></svg></span><span class="railname">Календарь</span><span class="tip" aria-hidden="true">Календарь</span></a>
+        <?php if ($competition): ?>
+            <a class="railitem <?= $page === 'teams' ? 'selected' : '' ?>" href="/?hackathons=1" aria-label="Подбор команд" <?= $page === 'teams' ? 'aria-current="page"' : '' ?>><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M21 20v-2a6 6 0 0 0-4-5.7"/></svg></span><span class="railname">Подбор команд</span></a>
+        <?php endif; ?>
+        <div class="railcaption"><span class="railname">Предметы</span></div>
+        <?php foreach ($subjects as $id => $item): ?>
+            <a class="railitem <?= $page === 'subject' && $id === $route ? 'selected' : '' ?>" href="<?= h(routeTo($id)) ?>" aria-label="<?= h($item['title']) ?>" <?= $id === $route ? 'aria-current="page"' : '' ?>>
+                <span class="nav-icon course-icon" aria-hidden="true"><?= h(preg_match('/^[\p{L}\p{N}]/u', $item['title'], $initial) ? $initial[0] : '•') ?></span>
+                <span class="railname"><?= h($item['title']) ?></span><span class="tip" aria-hidden="true"><?= h($item['title']) ?></span>
+            </a>
+        <?php endforeach; ?>
+    </nav>
+</aside>
+    <?php
+}
+
 function taskLink(string $url): bool {
     $parts = parse_url($url);
     return ($parts['scheme'] ?? '') === 'https' && ($parts['host'] ?? '') === 'online-edu.mirea.ru'
@@ -171,68 +198,105 @@ function tasksList(array $tasks, string $empty): void {
     <?php }
 }
 
+function assessmentIsPassFail(string $assessmentType): bool
+{
+    return preg_match('/зач[её]т/iu', $assessmentType) === 1 && preg_match('/экзамен/iu', $assessmentType) !== 1;
+}
+
+function forecastResult(?float $points, string $assessmentType, ?bool $admitted = null): array
+{
+    if ($points === null) {
+        return ['label' => '—', 'kind' => 'unknown', 'note' => 'Недостаточно данных'];
+    }
+    if (assessmentIsPassFail($assessmentType)) {
+        $passed = $points >= 40 && $admitted === true;
+        return [
+            'label' => $passed ? 'Зачёт' : 'Незачёт',
+            'kind' => $passed ? 'good' : 'bad',
+            'note' => $passed ? 'По сумме баллов и допуску' : ($points < 40 ? 'Пока меньше 40 баллов' : 'Необходим допуск к СК'),
+        ];
+    }
+    $grade = $points >= 80 ? 5 : ($points >= 60 ? 4 : ($points >= 40 ? 3 : 2));
+    return [
+        'label' => (string) $grade,
+        'kind' => $grade >= 4 ? 'good' : ($grade === 3 ? 'mid' : 'bad'),
+        'note' => $admitted === false && $grade > 2 ? 'По баллам хватает, но пока нет допуска' : match ($grade) {
+            5 => 'Отлично',
+            4 => 'Хорошо',
+            3 => 'Удовлетворительно',
+            default => 'Пока ниже порога оценки',
+        },
+    ];
+}
+
+function whatIfEvents(array $subject): array
+{
+    $result = [];
+    foreach ($subject['course']['controlEvents'] ?? [] as $event) {
+        $title = trim((string) ($event['title'] ?? ''));
+        $max = $event['maxGrade'] ?? null;
+        $pass = $event['passGrade'] ?? null;
+        if ($title === '' || !is_numeric($max) || !is_numeric($pass) || $pass <= 0 || $pass > $max) return [];
+        $rows = array_values(array_filter($subject['course']['rows'] ?? [], fn ($row) => empty($row['total']) && comparisonKey($row['title'] ?? '') === comparisonKey($title)));
+        if (count($rows) !== 1 || !isset($rows[0]['grade'])) return [];
+        $grade = trim((string) $rows[0]['grade']);
+        $value = pointsFromGrade($grade);
+        if ($value === null && !preg_match('/^(?:[-—–]+|нет оценки|не оценено|not graded)?$/iu', $grade)) return [];
+        $initial = $value ?? 0;
+        if ($initial < 0 || $initial > $max) return [];
+        $result[] = ['title'=>$title, 'max'=>(float)$max, 'pass'=>(float)$pass, 'initial'=>$initial, 'graded'=>$value !== null];
+    }
+    return $result;
+}
+
 ?>
 <!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= h($active ? $active['title'] . ' · ' : '') ?>Учебный навигатор</title>
-<link rel="stylesheet" href="style.css"><script src="ui.js" defer></script>
+<title><?= h($isCalendar ? 'Календарь · ' : ($active ? $active['title'] . ' · ' : '')) ?>Студент</title>
+<link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/student-whatif-v13.css"><?php if (!$isCalendar && !$active): ?><link rel="stylesheet" href="/student-home-v17.css"><?php endif; ?><script src="/student-whatif-v13.js" defer></script><?php if ($isCalendar): ?><link rel="stylesheet" href="/student-calendar-v15.css"><?php endif; ?><link rel="stylesheet" href="/student-layout-v18.css">
 </head>
 <body>
 <div class="shell">
-<aside class="rail" id="subject-menu" aria-label="Предметы">
-    <a class="brand" href="<?= h(routeTo()) ?>"><span class="brandmark">У</span><span class="railname">Учебный навигатор</span></a>
-    <nav>
-        <a class="railitem <?= !$active ? 'selected' : '' ?>" href="<?= h(routeTo()) ?>" <?= !$active ? 'aria-current="page"' : '' ?>><span class="nav-icon" aria-hidden="true">⌂</span><span class="railname">Сегодня</span><span class="tip" aria-hidden="true">Сегодня</span></a>
-        <div class="railcaption"><span class="railname">Предметы</span></div>
-        <?php foreach ($subjects as $id => $item): ?>
-            <a class="railitem <?= $active && $id === $route ? 'selected' : '' ?>" href="<?= h(routeTo($id)) ?>" aria-label="<?= h($item['title']) ?>" <?= $id === $route ? 'aria-current="page"' : '' ?>>
-                <span class="nav-icon course-icon" aria-hidden="true"><?= h(preg_match('/^[\p{L}\p{N}]/u', $item['title'], $initial) ? $initial[0] : '•') ?></span>
-                <span class="railname"><?= h($item['title']) ?></span><span class="tip" aria-hidden="true"><?= h($item['title']) ?></span>
-            </a>
-        <?php endforeach; ?>
-    </nav>
-</aside>
+<?php renderRail($subjects, $isCalendar ? 'calendar' : ($active ? 'subject' : 'home'), $route, $competition); ?>
 <main>
     <header class="hero <?= $active ? 'hero-subject' : '' ?>">
         <div class="hero-copy">
-            <p class="eyebrow"><?php if ($active): ?><a href="<?= h(routeTo()) ?>">Сегодня</a> <span aria-hidden="true">/</span> Успеваемость<?php else: ?><time datetime="<?= h($now->format('Y-m-d')) ?>"><?= h($todayLabel) ?></time><?php endif; ?></p>
-            <h1><?= h($active['title'] ?? 'Сегодня') ?></h1>
-            <p class="hero-description"><?= $active ? 'Оценки, текущий контроль и сроки' : 'Баллы по предметам и ближайшие дедлайны' ?></p>
+            <p class="eyebrow"><time datetime="<?= h($now->format('Y-m-d')) ?>"><?= h($todayLabel) ?></time></p>
+            <h1><?= h($isCalendar ? 'Календарь' : ($active['title'] ?? 'Главная')) ?></h1>
+            <p class="hero-description"><?= $isCalendar ? 'Контрольные мероприятия, тесты и сроки сдачи' : ($active ? h($active['assessmentType']) : 'Баллы по предметам и ближайшие дедлайны') ?></p>
         </div>
         <div class="actions">
             <button class="ghost menu-toggle" type="button" aria-controls="subject-menu" aria-expanded="false">Предметы</button>
-            <a class="button ghost" href="/?rating=1">Калькулятор рейтинга</a>
             <?php if ($competition): ?>
-                <a class="button ghost" href="/?hackathons=1">Хакатоны и команды</a>
                 <?php competitionLogoutForm(); ?>
             <?php else: ?>
                 <a class="button ghost" href="<?= $demo ? '/' : '/?demo=1' ?>"><?= $demo ? 'Мои данные' : 'Пример' ?></a>
             <?php endif; ?>
             <?php if ($student): ?><a class="button ghost" href="/connect">Подключить источники</a><?php endif; ?>
             <?php if (!$demo): ?>
-                <form method="post"><input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><button type="submit"><span class="button-icon" aria-hidden="true">↻</span>Обновить данные</button></form>
+                <form method="post" data-refresh><input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><button type="submit"><span class="button-icon" aria-hidden="true">↻</span>Обновить данные</button></form>
             <?php endif; ?>
             <?php if ($student): ?><form method="post" action="/logout"><button type="submit" class="ghost">Выйти</button></form><?php endif; ?>
         </div>
     </header>
-    <?php if ($demo): ?><p class="notice">Демонстрационные данные</p><?php endif; ?>
     <?php foreach ($messages as $message): ?><p class="notice" role="status"><?= h($message) ?></p><?php endforeach; ?>
     <?php if (!$subjects && $student): ?>
         <p class="notice"><a href="/connect">Подключи СДО и «Пульс»</a>, чтобы загрузить свои предметы.</p>
     <?php elseif (!$subjects): ?>
-        <p class="notice">Для первого импорта войди в СДО через <code>connect-account.cmd</code> и в «Пульс» через <code>connect-pulse.cmd</code>.</p>
+        <p class="notice">Для первого импорта войди в СДО через <code>node import.mjs login</code> и в «Пульс» через <code>node import.mjs setup</code>.</p>
     <?php endif; ?>
-    <?php if (!$active): ?>
+    <?php if ($isCalendar): ?>
+        <?php require dirname(__DIR__) . '/calendar.php'; ?>
+    <?php elseif (!$active): ?>
         <div class="metrics home-metrics">
             <a class="metric urgent-metric" href="#urgent-tasks"><span>Сегодня и завтра</span><strong><?= count($urgent) ?></strong><small>Задачи с ближайшим сроком</small></a>
-            <div class="metric"><span>Проверить</span><strong><?= count($review) ?></strong><small>Работы с истёкшим сроком без оценки</small></div>
-            <div class="metric coverage-metric"><span>Подключены оба источника</span><strong><?= $linked ?> <i>/</i> <?= count($subjects) ?></strong><small>Предметы с данными СДО и «Пульса»</small></div>
+            <div class="metric"><span>Работы с истёкшим сроком без оценки</span><strong><?= count($review) ?></strong></div>
         </div>
         <section class="panel scoreboard">
-            <header class="panelhead"><div><h2 id="scores-heading">Баллы по предметам</h2><p>Итоги СДО и «Пульса» с проверкой текущего контроля</p></div>
-                <?php if ($subjects): ?><span class="score-coverage"><?= $verified ?> из <?= count($subjects) ?> сверено</span><?php endif; ?>
+            <header class="panelhead"><div><h2 id="scores-heading">Баллы по предметам</h2><p>Сводка по предметам текущего семестра</p></div>
+
             </header>
             <?php if (!$subjects): ?><p class="empty">После импорта здесь появятся баллы по предметам.</p><?php else: ?>
                 <div class="tablewrap" role="region" aria-labelledby="scores-heading" tabindex="0"><table>
@@ -240,7 +304,7 @@ function tasksList(array $tasks, string $empty): void {
                     <tbody><?php foreach ($subjects as $id => $item): $score = $item['score']; ?>
                         <tr>
                             <th scope="row"><a href="<?= h(routeTo($id)) ?>"><?= h($item['title']) ?></a></th>
-                            <td data-label="Баллы всего"><strong class="scorevalue"><?= h($score['value'] === null ? '—' : formatScore($score['value'])) ?></strong><small><?= h($score['label']) ?></small></td>
+                            <td data-label="Баллы всего"><strong class="scorevalue"><?= h($score['value'] === null ? '—' : formatScore($score['value'])) ?></strong></td>
                             <td class="source-score" data-label="СДО"><?= h($score['sdo'] === null ? '—' : formatScore($score['sdo'])) ?></td>
                             <td class="source-score" data-label="«Пульс»"><?= h($score['pulse'] === null ? '—' : formatScore($score['pulse'])) ?></td>
                             <td class="score-check"><?php if ($score['note'] !== ''): ?><span class="badge <?= h($score['status']) ?>"><?= h($score['note']) ?></span>
@@ -251,62 +315,87 @@ function tasksList(array $tasks, string $empty): void {
                 </table></div>
             <?php endif; ?>
         </section>
-        <div class="content-grid">
+        <div class="content-grid home-task-grid">
             <section class="panel primary" id="urgent-tasks">
                 <header class="panelhead"><div><h2>Срочные задачи</h2><p>Сначала работы с ближайшим сроком</p></div><span class="count"><?= count($urgent) ?></span></header>
                 <?php tasksList($urgent, 'Задач на сегодня и завтра среди загруженных сроков нет.'); ?>
             </section>
-            <section class="panel">
-                <header class="panelhead"><div><h2>Источники</h2><p>Оценки и сроки из СДО, посещаемость из «Пульса»</p></div></header>
-                <dl class="sources"><div><dt>СДО</dt><dd><?= $latest ? h((new DateTimeImmutable($latest))->format('d.m, H:i')) : ($demo ? 'Пример' : 'Нет данных') ?></dd></div>
-                <div><dt>«Пульс»</dt><dd><?= count(array_filter($subjects, fn ($item) => isset($item['pulse']))) ?> предметов</dd></div>
-                </dl>
-                <?php if (!$demo && !isset($data['grades']['calendar'])): ?><p class="empty">Календарь СДО ещё не загружен.</p><?php endif; ?>
-            </section>
             <section class="panel"><header class="panelhead"><div><h2>Дальше по плану</h2><p>Задания со сроком позже завтрашнего дня</p></div></header><?php tasksList($next, 'Следующих задач с известным сроком пока нет.'); ?></section>
-            <section class="panel"><header class="panelhead"><div><h2>Нужно проверить</h2><p>Просроченные задачи без оценки в СДО</p></div></header><?php tasksList($review, 'В загруженных данных нет таких просрочек.'); ?></section>
         </div>
     <?php else:
         $breakdown = $active['pulse']['breakdown'] ?? [];
         $attendance = $breakdown['attendance'] ?? null;
-        $english = isEnglishCourse($active['title']) || ($breakdown['english'] ?? false) === true;
-        $includesPractice = $english && ($breakdown['attendanceIncludesPractice'] ?? true);
-        $attendanceLabel = $includesPractice ? 'Баллы за посещение' : 'Баллы за лекции';
-        $achievement = $english ? $breakdown['achievements'] ?? null : null;
-        $practice = $english ? $breakdown['practicePoints'] ?? null : null;
+        $attendanceLabel = 'Баллы за посещаемость';
+        $pointBars = disciplinePointBars($active);
         $current = currentControlTotal($active['course'] ?? []);
+        $currentValue = pointsFromGrade($current);
+        $currentMax = 40.0;
         $total = count($active['tasks']);
-        $graded = count(array_filter($active['tasks'], fn ($task) => $task['hasGrade']));
+        $control = $active['controlProgress'];
+        $percentLabel = $control['percent'] === null ? '—' : formatScore(round($control['percent'], 1)) . '%';
+        $overallForecast = forecastResult($active['score']['value'], $active['assessmentType'], $control['admitted']);
+        $whatIf = whatIfEvents($active);
+        $canSimulate = $control['percent'] !== null && $currentValue !== null && $active['score']['value'] !== null
+            && $whatIf && count($whatIf) === $control['total']
+            && abs(array_sum(array_column($whatIf, 'initial')) - $currentValue) < 0.00001
+            && abs(array_sum(array_column($whatIf, 'max')) - $currentMax) < 0.00001;
     ?>
         <div class="metrics">
             <div class="metric"><span>Текущий контроль</span><strong><?= h($current) ?></strong><small><?= $current === '—' ? 'В СДО нет отдельного итога' : 'По журналу СДО' ?></small></div>
-            <div class="metric"><span><?= h($attendanceLabel) ?></span><strong><?= $attendance ? h(formatScore($attendance['value'])) : '—' ?></strong><small><?= $attendance ? 'Из ' . h(formatScore($attendance['max'])) . ' · «Пульс»' : 'Нет данных из «Пульса»' ?></small></div>
-            <div class="metric"><span>Итог в СДО</span><strong><?= h(courseGradeTotal($active['course'] ?? [])) ?></strong><small><?= isset($active['course']['error']) ? 'Последние сохранённые данные' : 'По журналу дисциплины' ?></small></div>
+            <div class="metric"><span><?= h($attendanceLabel) ?></span><strong><?= $attendance ? h(formatScore($attendance['value'])) : '—' ?></strong></div>
+            <div class="metric total-forecast-metric"><span>Общее кол-во баллов</span><strong><?= h($active['score']['value'] === null ? '—' : formatScore($active['score']['value'])) ?></strong>
+                <div class="total-forecast"><span><?= assessmentIsPassFail($active['assessmentType']) ? 'Прогноз зачёта' : 'Прогноз оценки' ?></span><b><?= h($overallForecast['label']) ?></b></div>
+                <small class="total-forecast-note"><?= h($overallForecast['note']) ?></small>
+            </div>
         </div>
         <div class="content-grid">
             <section class="panel">
-                <header class="panelhead"><div><h2>Работы с оценками</h2><p>По журналу и календарю СДО</p></div></header>
-                <?php if ($total): ?>
-                    <div class="progress-label"><strong><?= $graded ?> из <?= $total ?></strong></div>
-                    <progress max="<?= $total ?>" value="<?= $graded ?>" aria-label="Работы с оценками в СДО"></progress>
-                    <p class="empty">Для расчёта допуска нужны официальные отметки о выполнении текущего контроля.</p>
-                <?php else: ?><p class="empty">Работы по этому предмету пока не загружены.</p><?php endif; ?>
+                <header class="panelhead"><div><h2>Выполнение текущего контроля</h2><p>Порог допуска к экзамену или зачёту — 75%</p></div></header>
+                <?php if ($control['total'] !== null): ?>
+                    <div class="progress-label control-progress-label"><strong><?= h($percentLabel) ?></strong><span>Сдано <?= $control['passed'] ?> из <?= $control['total'] ?></span></div>
+                    <?php if ($control['percent'] !== null): ?>
+                        <div class="control-progress"><progress max="100" value="<?= h($control['percent']) ?>" aria-label="Процент сданных мероприятий текущего контроля"></progress><span class="control-threshold" aria-hidden="true"></span></div>
+                        <p class="control-scale"><span>0%</span><span>75%</span><span>100%</span></p>
+                    <?php else: ?><p class="empty">Неизвестен статус <?= $control['unknown'] ?> мероприятий. Точный процент пока недоступен.</p><?php endif; ?>
+                    <p class="control-status"><span class="badge <?= $control['admitted'] === true ? 'matched' : ($control['admitted'] === false ? 'not-admitted' : '') ?>"><?= $control['admitted'] === true ? 'Допуск получен' : ($control['admitted'] === false ? 'Допуска нет' : 'Допуск не определён') ?></span>
+                    <?php if ($control['admitted'] === false && $control['unknown'] === 0): ?><span>До допуска: <?= $control['needed'] - $control['passed'] ?> меропр.</span><?php endif; ?></p>
+
+                <?php else: ?><p class="empty">Нет данных о контрольных мероприятиях и порогах их сдачи. Допуск пока не определён.</p><?php endif; ?>
             </section>
-            <section class="panel">
-                <header class="panelhead"><div><h2><?= $english ? 'Посещаемость и достижения' : 'Посещение лекций' ?></h2><p>По данным «Пульса»</p></div></header>
-                <?php if ($attendance && $attendance['max'] > 0): ?>
-                    <div class="bar"><div><span><?= h($attendanceLabel) ?></span><strong><?= h(formatScore($attendance['value'])) ?> из <?= h(formatScore($attendance['max'])) ?></strong></div><progress max="<?= h($attendance['max']) ?>" value="<?= h($attendance['value']) ?>" aria-label="<?= h($attendanceLabel) ?>"></progress></div>
-                    <?php if ($includesPractice): ?><p class="empty">Баллы за практики входят в общую посещаемость.</p><?php endif; ?>
-                <?php else: ?><p class="empty">Баллы за посещение пока не загружены.</p><?php endif; ?>
-                <?php if ($english): ?>
-                    <?php foreach (['Баллы за практики' => $practice, 'Баллы за достижения' => $achievement] as $label => $score): ?>
-                        <?php if ($score && $score['max'] > 0): ?>
-                            <div class="bar"><div><span><?= h($label) ?></span><strong><?= h(formatScore($score['value'])) ?> из <?= h(formatScore($score['max'])) ?></strong></div><progress max="<?= h($score['max']) ?>" value="<?= h($score['value']) ?>" aria-label="<?= h($label) ?>"></progress></div>
-                        <?php elseif ($label === 'Баллы за достижения'): ?><p class="empty">Баллы за достижения пока не загружены.</p><?php endif; ?>
+            <section class="panel point-panel">
+                <header class="panelhead"><div><h2>Баллы по дисциплине</h2><p><?= $demo ? 'Демонстрационные баллы' : 'По данным СДО и «Пульса»' ?></p></div></header>
+                <?php foreach (array_slice($pointBars, 0, 3, true) as $label => $score): ?>
+                    <?php renderPointBar($label, $score); ?>
+                <?php endforeach; ?>
+                <details class="extra-points">
+                    <summary class="extra-points-toggle"><span class="when-closed">Показать дополнительные баллы</span><span class="when-open">Скрыть дополнительные баллы</span><span class="extra-chevron" aria-hidden="true"></span></summary>
+                    <?php foreach (array_slice($pointBars, 3, null, true) as $label => $score): ?>
+                        <?php renderPointBar($label, $score); ?>
                     <?php endforeach; ?>
-                <?php endif; ?>
+                </details>
             </section>
         </div>
+        <section class="panel whatif-panel" aria-labelledby="whatif-heading"<?php if ($canSimulate): ?> data-whatif data-assessment="<?= h($active['assessmentType']) ?>" data-current-control="<?= h($currentValue) ?>" data-current-total="<?= h($active['score']['value']) ?>"<?php endif; ?>>
+            <header class="panelhead"><div><h2 id="whatif-heading">Что, если?</h2></div><?php if ($canSimulate): ?><button type="button" class="whatif-reset" data-whatif-reset>Сбросить</button><?php endif; ?></header>
+            <?php if ($canSimulate): ?>
+                <div class="whatif-events">
+                    <?php foreach ($whatIf as $i => $event): ?>
+                        <div class="whatif-event" data-event data-initial="<?= h($event['initial']) ?>" data-pass="<?= h($event['pass']) ?>">
+                            <label class="whatif-event-title" for="whatif-<?= $i ?>">Контрольное мероприятие <?= $i + 1 ?></label>
+                            <div class="whatif-range-head"><span>Предполагаемые баллы</span><strong data-score><?= h(formatScore($event['initial'])) ?> из <?= h(formatScore($event['max'])) ?></strong></div>
+                            <input id="whatif-<?= $i ?>" class="whatif-range" type="range" min="0" max="<?= h($event['max']) ?>" step="<?= h(floor($event['max']) === $event['max'] && floor($event['initial']) === $event['initial'] && floor($event['pass']) === $event['pass'] ? 1 : 0.1) ?>" value="<?= h($event['initial']) ?>" aria-describedby="whatif-hint-<?= $i ?>" data-whatif-range>
+                            <div class="whatif-hint" id="whatif-hint-<?= $i ?>"><span>Порог: <?= h(formatScore($event['pass'])) ?></span><span><?= $event['graded'] ? 'Сейчас: ' . h(formatScore($event['initial'])) : 'Без оценки' ?></span></div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <div class="whatif-stats" aria-live="polite" aria-atomic="true">
+                    <article class="whatif-stat"><span>Баллы текущего контроля</span><strong data-whatif-control><?= h(formatScore($currentValue)) ?> / 40</strong><small>Было: <?= h(formatScore($currentValue)) ?> / 40</small></article>
+                    <article class="whatif-stat"><span>Выполнение ТК</span><strong data-whatif-percent><?= h($percentLabel) ?></strong><small data-whatif-admission><?= $control['admitted'] ? 'Допуск получен' : 'Допуска нет' ?></small></article>
+                    <article class="whatif-stat"><span>Общее кол-во баллов</span><strong data-whatif-total><?= h(formatScore($active['score']['value'])) ?></strong><small>Было: <?= h(formatScore($active['score']['value'])) ?></small></article>
+                    <article class="whatif-stat whatif-result"><span><?= assessmentIsPassFail($active['assessmentType']) ? 'Прогноз зачёта' : 'Прогноз оценки' ?></span><strong data-whatif-forecast><?= h($overallForecast['label']) ?></strong><small data-whatif-forecast-note><?= h($overallForecast['note']) ?></small></article>
+                </div>
+            <?php else: ?><p class="empty">Недостаточно данных о баллах и порогах контрольных мероприятий.</p><?php endif; ?>
+        </section>
         <section class="panel report">
             <header class="panelhead"><div><h2>Работы в СДО</h2><p>Оценки и сроки выполнения</p></div><span class="count"><?= $total ?></span></header>
             <?php if ($active['tasks']): ?>

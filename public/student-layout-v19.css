@@ -1,0 +1,127 @@
+/* Center the working area within the space to the right of the navigation rail. */
+.shell > main,
+.with-rail > main {
+    width: calc(100% - var(--rail-width));
+    max-width: 1760px;
+    margin-left: max(var(--rail-width), calc((100% + var(--rail-width) - 1760px) / 2));
+    margin-right: auto;
+    min-width: 0;
+}
+
+/* Sign-in page: inspired by the university login layout, but in the product purple palette. */
+.login-portal {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: clamp(18px, 4vw, 48px);
+    background:
+        radial-gradient(ellipse at 15% 78%, rgba(109, 86, 232, .38) 0%, rgba(109, 86, 232, 0) 34%),
+        radial-gradient(ellipse at 80% 22%, rgba(143, 104, 250, .28) 0%, rgba(143, 104, 250, 0) 28%),
+        radial-gradient(ellipse at 68% 86%, rgba(89, 66, 194, .22) 0%, rgba(89, 66, 194, 0) 31%),
+        linear-gradient(135deg, #ece8fb 0%, #ddd6fb 44%, #d8d4fa 100%);
+}
+.login-portal .login-layout {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    max-width: none;
+    min-height: calc(100vh - clamp(36px, 8vw, 96px));
+    min-height: calc(100dvh - clamp(36px, 8vw, 96px));
+    margin: 0;
+    padding: 0;
+}
+.login-card-wrap {
+    width: min(100%, 460px);
+    display: grid;
+    gap: 0;
+    border-radius: 18px;
+    overflow: hidden;
+    background: rgba(255,255,255,.88);
+    border: 1px solid rgba(120, 98, 205, .14);
+    box-shadow: 0 22px 60px rgba(50, 35, 103, .14), 0 6px 18px rgba(40, 28, 86, .08);
+    backdrop-filter: blur(8px);
+}
+.login-card { min-width: 0; }
+.login-brand-card {
+    padding: 26px 30px 22px;
+    color: #fff;
+    background: linear-gradient(135deg, #2d1d72 0%, #4d32ae 62%, #6b4be0 100%);
+}
+.login-brand-top {
+    font-size: 13px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: rgba(243,239,255,.82);
+    margin-bottom: 18px;
+}
+.login-wordmark {
+    font-size: clamp(30px, 5vw, 42px);
+    line-height: 1;
+    font-weight: 300;
+    letter-spacing: .08em;
+    margin-bottom: 14px;
+}
+.login-brand-subtitle {
+    margin: 0;
+    color: rgba(243,239,255,.88);
+    font-size: 14px;
+    line-height: 1.5;
+}
+.login-form-card {
+    padding: 28px 30px 30px;
+    background: rgba(255,255,255,.94);
+}
+.login-form-card h1 {
+    margin: 0;
+    font-size: 24px;
+    line-height: 1.1;
+    letter-spacing: -.03em;
+}
+.login-form-description {
+    color: #665f77;
+    margin: 10px 0 0;
+    font-size: 14px;
+}
+.login-form-card .form-error { margin: 18px 0 0; }
+.login-form-card .portal-form {
+    gap: 16px;
+    margin: 24px 0 18px;
+}
+.login-form-card .portal-form label {
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 650;
+    color: #312853;
+}
+.login-form-card .portal-form input:not([type=hidden]) {
+    min-height: 48px;
+    border-radius: 10px;
+    border: 1px solid #c5bcdf;
+    background: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.9);
+}
+.login-form-card .portal-form input:not([type=hidden]):focus {
+    border-color: #5f46c8;
+    box-shadow: 0 0 0 3px rgba(111, 80, 217, .16);
+}
+.login-form-card .portal-form button {
+    min-height: 48px;
+    border-radius: 10px;
+    border: 0;
+    background-color: #6351d3;
+    color: #fff;
+    font-weight: 700;
+}
+.login-form-card .portal-form button:hover { background: #5a49cb; }
+.login-demo-note {
+    margin: 0;
+    font-size: 12px;
+    color: #736c86;
+}
+@media (max-width: 720px) {
+    .login-portal { padding: 14px; }
+    .login-card-wrap { width: 100%; border-radius: 16px; }
+    .login-brand-card { padding: 22px 22px 18px; }
+    .login-form-card { padding: 22px; }
+    .login-wordmark { font-size: 34px; }
+}

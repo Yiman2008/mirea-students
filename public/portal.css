@@ -16,7 +16,7 @@
 .board-section { margin-top: 15px; }
 .board-events nav { display: grid; gap: .55rem; margin-top: .75rem; }
 .board-events nav a { display: grid; gap: .15rem; padding: .65rem .75rem; border: 1px solid var(--line); border-radius: .6rem; text-decoration: none; }
-.board-events nav a:hover, .board-events nav a[aria-current] { border-color: var(--violet); background: var(--violet-wash); }
+.board-events nav a:hover, .board-events nav a[aria-current] { border-color: #d6cdec; background: #f7f4ff; }
 .board-page :is(h2, h3, p, a) { overflow-wrap: anywhere; }
 .board-page section > p { margin-top: .5rem; }
 .board-post { padding-top: .9rem; margin-top: .9rem; border-top: 1px solid var(--line); }

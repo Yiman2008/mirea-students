@@ -4,3 +4,11 @@
 /node_modules/
 /data/*
 !/data/.keep
+
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.zip
+.env.*
+*passwords.txt
