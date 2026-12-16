@@ -160,8 +160,8 @@ function boardEventDateLabel(string $date): string
 <!doctype html>
 <html lang="ru"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Хакатоны и команды · Студент</title>
-    <link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/student-layout-v18.css"><script src="/ui.js" defer></script>
+    <title>Хакатоны и команды</title>
+    <link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/student-layout-v18.css?v=21"><script src="/ui.js" defer></script>
 </head>
 <body<?= !$organizer ? ' class="with-rail"' : '' ?>>
 <?php if (!$organizer): renderRail(coursework([], [], [], new DateTimeImmutable(), true), 'teams', '', true); endif; ?>

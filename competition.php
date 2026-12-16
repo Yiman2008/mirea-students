@@ -108,7 +108,7 @@ function competitionLogin(PDO $db): never
     <!doctype html>
     <html lang="ru"><head>
         <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Вход · Студент</title>
+        <title>Вход</title>
         <link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/student-layout-v19.css">
     </head>
     <body class="portal login-portal"><main class="login-layout" aria-labelledby="login-title">

@@ -247,8 +247,8 @@ function whatIfEvents(array $subject): array
 <html lang="ru">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= h($isCalendar ? 'Календарь · ' : ($active ? $active['title'] . ' · ' : '')) ?>Студент</title>
-<link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/student-whatif-v13.css"><?php if (!$isCalendar && !$active): ?><link rel="stylesheet" href="/student-home-v17.css"><?php endif; ?><script src="/student-whatif-v13.js" defer></script><?php if ($isCalendar): ?><link rel="stylesheet" href="/student-calendar-v15.css"><?php endif; ?><link rel="stylesheet" href="/student-layout-v18.css">
+<title><?= h($isCalendar ? 'Календарь' : ($active['title'] ?? 'Главная')) ?></title>
+<link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/student-whatif-v13.css"><?php if (!$isCalendar && !$active): ?><link rel="stylesheet" href="/student-home-v17.css?v=home20"><?php endif; ?><script src="/student-whatif-v13.js" defer></script><?php if ($isCalendar): ?><link rel="stylesheet" href="/student-calendar-v15.css"><?php endif; ?><link rel="stylesheet" href="/student-layout-v18.css?v=21">
 </head>
 <body>
 <div class="shell">
@@ -402,8 +402,16 @@ function whatIfEvents(array $subject): array
             <?php if ($active['tasks']): ?>
                 <div class="tablewrap"><table>
                     <thead><tr><th>Задание</th><th>Срок</th><th>Оценка</th><th>Статус</th></tr></thead>
-                    <tbody><?php foreach ($active['tasks'] as $task): ?>
-                        <tr><th scope="row"><?= h($task['title']) ?></th><td><?= h($task['due']?->format('d.m, H:i') ?? '—') ?></td><td><?= h($task['grade'] === '' ? '—' : $task['grade']) ?></td>
+                    <tbody><?php
+                    $eventNumbers = array_flip(array_column($active['course']['controlEvents'] ?? [], 'title'));
+                    $reportTasks = $active['tasks'];
+                    usort($reportTasks, static fn($a, $b) =>
+                        ($eventNumbers[$a['title']] ?? PHP_INT_MAX) <=> ($eventNumbers[$b['title']] ?? PHP_INT_MAX));
+                    foreach ($reportTasks as $task):
+                        $number = $eventNumbers[$task['title']] ?? null;
+                        $reportName = $number === null ? $task['title'] : 'Контрольное мероприятие ' . ($number + 1);
+                    ?>
+                        <tr><th scope="row"><?= h($reportName) ?></th><td><?= h($task['due']?->format('d.m, H:i') ?? '—') ?></td><td><?= h($task['grade'] === '' ? '—' : $task['grade']) ?></td>
                         <td><span class="badge <?= $task['priority'] === 'overdue' && $task['status'] === 'unknown' ? 'warn' : '' ?>"><?= match ($task['status']) {
                             'submitted' => 'Отправлено на проверку',
                             'completed' => 'Выполнено',

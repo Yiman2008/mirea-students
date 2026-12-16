@@ -1,12 +1,16 @@
-/* Center the working area within the space to the right of the navigation rail. */
 .shell > main,
-.with-rail > main {
+body.with-rail > main[class] {
+    --page-limit: 1760px;
     width: calc(100% - var(--rail-width));
-    max-width: 1760px;
-    margin-left: max(var(--rail-width), calc((100% + var(--rail-width) - 1760px) / 2));
+    max-width: var(--page-limit);
+    margin-left: max(var(--rail-width), calc((100% + var(--rail-width) - var(--page-limit)) / 2));
     margin-right: auto;
     min-width: 0;
 }
+body.with-rail > main.board-page { --page-limit: 1530px; }
+.board-page .board-events:only-child { grid-column: 1 / -1; min-width:0; overflow-wrap:anywhere; }
+.course-picker { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-block:18px; font-weight:600; }
+.course-picker select { flex:1 1 240px; min-width:0; max-width:100%; padding:10px; font:inherit; border:1px solid #dcd7ed; border-radius:10px; color:inherit; background:white; }
 /* Sign-in page: the same gradient and light surfaces as the student dashboard. */
 .login-portal {
     min-height: 100vh;
