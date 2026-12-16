@@ -46,7 +46,7 @@ $gridCount = (int)ceil(((int)$monthStart->format('N')-1+(int)$monthStart->format
 ?>
 <section class="panel calendar-panel" aria-labelledby="calendar-heading">
     <header class="calendar-header"><div><h2 id="calendar-heading"><?= h($monthNames[(int)$monthStart->format('n')-1] . ' ' . $monthStart->format('Y')) ?></h2></div>
-        <nav class="calendar-nav" aria-label="Выбор месяца"><a class="button calendar-arrow" aria-label="Предыдущий месяц" href="<?= h(calendarUrl($monthStart->modify('-1 month')->format('Y-m'))) ?>">‹</a><a class="button" href="<?= h(calendarUrl(substr($calendarToday,0,7),$calendarToday)) ?>">Сегодня</a><a class="button calendar-arrow" aria-label="Следующий месяц" href="<?= h(calendarUrl($monthStart->modify('+1 month')->format('Y-m'))) ?>">›</a></nav>
+        <nav class="calendar-nav" aria-label="Выбор месяца"><a class="button calendar-arrow" aria-label="Предыдущий месяц" href="<?= h(calendarUrl($monthStart->modify('-1 month')->format('Y-m'))) ?>">‹</a><a class="button" href="<?= h(calendarUrl(substr($calendarToday,0,7),$calendarToday)) ?>">Следующий месяц</a><a class="button calendar-arrow" aria-label="Следующий месяц" href="<?= h(calendarUrl($monthStart->modify('+1 month')->format('Y-m'))) ?>">›</a></nav>
     </header>
     <div class="calendar-legend"><span><i class="cal-dot cal-kr"></i>Начало недели КР</span><span><i class="cal-dot cal-test"></i>Открытие теста</span><span><i class="cal-dot cal-due"></i>Срок сдачи</span></div>
     <div class="calendar-grid">

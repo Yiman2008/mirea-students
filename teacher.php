@@ -4,7 +4,7 @@ if (($competitionUser['role'] ?? '') !== 'teacher') { http_response_code(403); e
 require __DIR__ . '/teacher-data.php';
 $subjects = coursework([], [], [], new DateTimeImmutable(), true);
 $route = is_string($_GET['subject'] ?? null) ? $_GET['subject'] : '';
-if ($route === '') $route = array_key_first($subjects);
+if ($route === '') $route = (string) array_key_first($subjects);
 if (!isset($subjects[$route])) { http_response_code(404); exit('Дисциплина не найдена.'); }
 $groups = teacherGroups();
 $group = is_string($_GET['group'] ?? null) ? $_GET['group'] : $groups[0];
@@ -31,8 +31,8 @@ $date = $weekdays[(int)$now->format('N')-1] . ', ' . $now->format('j') . ' ' . $
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= h($subject['title']) ?> · <?= h($group) ?></title>
-<link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/student-layout-v18.css"><script src="/ui.js" defer></script>
+<title><?= h($subject['title']) ?> — <?= h($group) ?></title>
+<link rel="stylesheet" href="/student-ui-v10.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/student-layout-v18.css?v=21"><script src="/ui.js" defer></script>
 </head><body class="with-rail teacher-body">
 <aside class="rail" id="subject-menu" aria-label="Навигация преподавателя">
     <a class="brand" href="/"><span class="brandmark">П</span><span class="railname">Преподаватель</span></a>
@@ -47,6 +47,16 @@ $date = $weekdays[(int)$now->format('N')-1] . ', ' . $now->format('j') . ' ' . $
     <header class="hero hero-subject"><div class="hero-copy"><p class="eyebrow"><?= h($date) ?></p><h1><?= h($subject['title']) ?></h1><p class="hero-description">Группа <?= h($group) ?></p></div>
         <div class="actions"><button class="ghost menu-toggle" type="button" aria-controls="subject-menu" aria-expanded="false">Меню</button><?php competitionLogoutForm(); ?></div>
     </header>
+    <form class="course-picker" method="get" action="/">
+        <input type="hidden" name="group" value="<?= h($group) ?>">
+        <label for="course">Дисциплина</label>
+        <select id="course" name="subject">
+            <?php foreach ($subjects as $key => $course): ?>
+                <option value="<?= h($key) ?>" <?= (string)$key === $route ? 'selected' : '' ?>><?= h($course['title']) ?></option>
+            <?php endforeach; ?>
+        </select>
+        <button type="submit" class="button event-edit">Показать</button>
+    </form>
     <div class="metrics teacher-metrics">
         <div class="metric"><span>Студентов в группе</span><strong><?= count($rows) ?></strong><small><?= h($group) ?></small></div>
         <div class="metric teacher-risk-metric"><span>Менее 75% мероприятий</span><strong><?= $risk ?></strong><small>Студенты без допуска</small></div>
