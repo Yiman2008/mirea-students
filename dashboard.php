@@ -397,7 +397,8 @@ function reconciledTasks(array $subject, DateTimeImmutable $now, array $settings
         };
         $note = $priority === 'overdue' ? 'Срок прошёл. Проверь возможность сдачи.' : '';
         $minutes = (int) ($settings['minutes'][$title] ?? 0);
-        if ($minutes < 1) $minutes = preg_match('/тест|опрос/iu', $title) ? 25 : (preg_match('/лаборатор|проект/iu', $title) ? 90 : 45);
+        $estimateConfigured = $minutes > 0;
+        if (!$estimateConfigured) $minutes = preg_match('/тест|опрос/iu', $title) ? 25 : (preg_match('/лаборатор|проект/iu', $title) ? 90 : 45);
         $marks = [$sdo['mark'] ?? '', ...($sdo['markLabels'] ?? [])];
         $status = 'unknown';
         foreach ($marks as $mark) {
@@ -411,7 +412,7 @@ function reconciledTasks(array $subject, DateTimeImmutable $now, array $settings
             };
             if ($status !== 'unknown') break;
         }
-        $result[] = compact('title', 'grade', 'hasGrade', 'due', 'priority', 'note', 'minutes', 'status')
+        $result[] = compact('title', 'grade', 'hasGrade', 'due', 'priority', 'note', 'minutes', 'status', 'estimateConfigured')
             + ['subject' => $subject['title'], 'subjectId' => $subject['id'], 'url' => ($calendar['url'] ?? '') ?: ($sdo['url'] ?? '')];
     }
     usort($result, fn ($a, $b) => [$a['due']?->getTimestamp() ?? PHP_INT_MAX, $a['title']] <=> [$b['due']?->getTimestamp() ?? PHP_INT_MAX, $b['title']]);
@@ -472,6 +473,7 @@ function assignmentPlan(array $subjects, array $settings, DateTimeImmutable $now
                 $reason .= ' Учитывается для допуска.';
             }
             $task['note'] = $reason;
+            $task['affectsAdmission'] = $affectsAdmission;
             $task['minutes'] = $completed || $waiting ? 0 : $task['minutes'];
             $task['priority'] = !$completed && !$waiting && $due !== null && $due < $now ? 'overdue' : $group;
             $task['planOrder'] = [$completed || $waiting, !$affectsAdmission, $due?->getTimestamp() ?? PHP_INT_MAX, $task['subject'], $task['title']];

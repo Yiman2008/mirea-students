@@ -9,6 +9,9 @@ services:
       MIREA_PRIVATE_ACCESS: "1"
       MIREA_TAILSCALE_OWNER: "${MIREA_TAILSCALE_OWNER:?Set the Tailscale account in .env}"
       MIREA_NODE: /usr/local/bin/node
+      MIREA_OLLAMA_MODEL: "${MIREA_OLLAMA_MODEL:-}"
+      MIREA_OLLAMA_HOST: "${MIREA_OLLAMA_HOST:-http://127.0.0.1:11434}"
+      MIREA_OLLAMA_TIMEOUT: "${MIREA_OLLAMA_TIMEOUT:-25}"
     volumes:
       - navigator-data:/app/data
     healthcheck:

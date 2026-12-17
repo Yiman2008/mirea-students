@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/app.php';
 require dirname(__DIR__) . '/dashboard.php';
+require dirname(__DIR__) . '/assignment-assistant.php';
 
 $private = getenv('MIREA_PRIVATE_ACCESS') === '1';
 $student = getenv('MIREA_STUDENT_INSTANCE') === '1';
@@ -119,7 +120,10 @@ if (!$demo) {
 $subjects = coursework($data, $pulse, $settings, $now, $demo);
 $isCalendar = ($_GET['calendar'] ?? '') === '1';
 $active = $isCalendar ? null : ($subjects[$route] ?? null);
-$plan = (!$isCalendar && !$active) ? assignmentPlan($subjects, $settings, $now) : [];
+if (!$isCalendar && !$active) {
+    $assistant = assignmentAssistant(assignmentPlan($subjects, $settings, $now), $_SESSION);
+    $plan = $assistant['groups'];
+}
 $verified = count(array_filter($subjects, fn ($subject) => $subject['score']['status'] === 'matched'));
 $weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 $months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -182,6 +186,7 @@ function tasksList(array $tasks, string $empty): void {
                 <a class="topic" href="<?= h(routeTo($task['subjectId'])) ?>"><?= h($task['subject']) ?></a>
                 <h3><?php if (taskLink($task['url'])): ?><a href="<?= h($task['url']) ?>" target="_blank" rel="noopener"><?= h($task['title']) ?></a><?php else: ?><?= h($task['title']) ?><?php endif; ?></h3>
                 <?php if ($task['note']): ?><p><?= h($task['note']) ?></p><?php endif; ?>
+                <?php if (isset($task['assistantNote'])): ?><p><?= h($task['assistantNote']) ?></p><?php endif; ?>
             </div>
             <div class="taskmeta">
                 <strong class="taskdate <?= h($task['priority']) ?>"><?= h($task['due']?->format('d.m, H:i') ?? 'Без даты') ?></strong>
@@ -310,6 +315,13 @@ function whatIfEvents(array $subject): array
         </section>
         <section aria-labelledby="plan-heading">
             <h2 id="plan-heading">ИИ-помощник</h2>
+            <p class="empty"><?= match ($assistant['status']) {
+                'active' => 'Модель уточнила план.',
+                'partial' => 'Модель уточнила часть плана.',
+                'unavailable' => 'Модель недоступна. План рассчитан по правилам.',
+                'empty' => 'Активных заданий для анализа нет.',
+                default => 'План рассчитан по правилам. Модель не настроена.',
+            } ?></p>
             <div class="content-grid home-task-grid">
                 <?php foreach ([
                     'urgent' => ['Сделать сейчас', 'Срочных работ нет.'],
